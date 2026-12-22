@@ -38,6 +38,23 @@ import { FontScaleModal } from './components/FontScaleModal';
 import { FlutterCodeModal } from './components/FlutterCodeModal';
 import { ActivityLogModal } from './components/ActivityLogModal';
 import { APP_LOGO_URL } from './utils/imageHelper';
+import {
+  buildActivityPayload,
+  buildAddMedicationPayload,
+  buildGlucosePayload,
+  buildMedicationTakenPayload,
+  buildSosPayload,
+  buildSymptomPayload,
+  buildWaterPayload,
+  CloudSyncStatus,
+  fetchCloudHealth,
+  fetchCloudMedications,
+  mapHealthLogsToState,
+  mapMedicationsToState,
+  mergeCloudActivities,
+  postCloudHealth,
+  postCloudMedication,
+} from './utils/cloudSync';
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
   { id: 'beranda', label: 'Beranda', icon: Home },
@@ -48,6 +65,7 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 
 export default function App() {
   const [state, setState] = useState<PersistedHealthState>(() => loadHydratedState());
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('syncing');
   const [activeTab, setActiveTab] = useState<AppTab>('beranda');
   const [glucoseSubTab, setGlucoseSubTab] = useState<'cek' | 'riwayat'>('cek');
   const [sosOpen, setSosOpen] = useState(false);
@@ -67,10 +85,71 @@ export default function App() {
     document.documentElement.style.setProperty('--font-scale', String(scale));
   }, [state.settings.fontScale]);
 
-  // Persist offline state to localStorage (mirrors SharedPreferences in Flutter)
+  // Persist cache fallback to localStorage on every update
   useEffect(() => {
     savePersistedState(state);
   }, [state]);
+
+  // Hydrate primary health, water, symptoms, history, and medications from Cloudflare D1
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [healthRows, medsResult] = await Promise.all([
+        fetchCloudHealth(),
+        fetchCloudMedications(),
+      ]);
+      if (!active) return;
+
+      const connected = healthRows !== null || medsResult !== null;
+      if (!connected) {
+        setCloudStatus('offline');
+        return;
+      }
+
+      setState((prev) => {
+        const healthMapped = healthRows
+          ? mapHealthLogsToState(healthRows, prev)
+          : {
+              records: prev.records,
+              symptoms: prev.symptoms,
+              water: prev.water,
+              activities: prev.activities,
+            };
+
+        const medsMapped = medsResult
+          ? mapMedicationsToState(medsResult.medications, medsResult.logs, prev.medications)
+          : {
+              medications: prev.medications,
+              logActivities: [],
+            };
+
+        const hasHealthRows = Boolean(healthRows && healthRows.length > 0);
+        const hasMedLogs = medsMapped.logActivities.length > 0;
+        const activities =
+          hasHealthRows || hasMedLogs
+            ? mergeCloudActivities(
+                hasHealthRows ? healthMapped.activities : [],
+                medsMapped.logActivities,
+                prev.activities,
+              )
+            : prev.activities;
+
+        return {
+          ...prev,
+          records: healthMapped.records,
+          symptoms: healthMapped.symptoms,
+          water: healthMapped.water,
+          medications: medsMapped.medications,
+          activities,
+        };
+      });
+      setCloudStatus('cloud');
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Close open dialogs on Escape key
   useEffect(() => {
@@ -110,6 +189,10 @@ export default function App() {
         }),
       ),
     }));
+    void postCloudHealth(buildSosPayload()).then((ok) => {
+      if (ok) setCloudStatus('cloud');
+      else setCloudStatus('offline');
+    });
   };
 
   const handleLogManualActivity = (input: {
@@ -131,6 +214,12 @@ export default function App() {
         }),
       ),
     }));
+    void postCloudHealth(
+      buildActivityPayload(input.title, input.detail, input.severity),
+    ).then((ok) => {
+      if (ok) setCloudStatus('cloud');
+      else setCloudStatus('offline');
+    });
   };
 
   const handleDeleteActivity = (id: string) => {
@@ -142,6 +231,9 @@ export default function App() {
 
   const handleToggleMedication = (medId: string) => {
     const todayKey = getDateKey();
+    const targetNow = state.medications.find((m) => m.id === medId);
+    const nextValNow = targetNow ? !targetNow.takenDates[todayKey] : true;
+
     setState((prev) => {
       const target = prev.medications.find((m) => m.id === medId);
       const nextVal = target ? !target.takenDates[todayKey] : true;
@@ -169,6 +261,14 @@ export default function App() {
         activities: entry ? appendActivity(prev.activities, entry) : prev.activities,
       };
     });
+
+    const payload = buildMedicationTakenPayload(medId, nextValNow);
+    if (payload) {
+      void postCloudMedication(payload).then((ok) => {
+        if (ok) setCloudStatus('cloud');
+        else setCloudStatus('offline');
+      });
+    }
   };
 
   const handleAddMedication = (med: Omit<Medication, 'id' | 'takenDates'>) => {
@@ -191,6 +291,27 @@ export default function App() {
         }),
       ),
     }));
+
+    void postCloudMedication(buildAddMedicationPayload(med)).then(async (ok) => {
+      if (!ok) {
+        setCloudStatus('offline');
+        return;
+      }
+      setCloudStatus('cloud');
+      const medsResult = await fetchCloudMedications();
+      if (!medsResult) return;
+      setState((prev) => {
+        const mapped = mapMedicationsToState(
+          medsResult.medications,
+          medsResult.logs,
+          prev.medications,
+        );
+        return {
+          ...prev,
+          medications: mapped.medications,
+        };
+      });
+    });
   };
 
   const handleUpdateMedication = (
@@ -291,6 +412,10 @@ export default function App() {
         }),
       ),
     }));
+    void postCloudHealth(buildGlucosePayload(value, category, note)).then((ok) => {
+      if (ok) setCloudStatus('cloud');
+      else setCloudStatus('offline');
+    });
   };
 
   const handleDeleteGlucose = (id: string) => {
@@ -302,6 +427,10 @@ export default function App() {
 
   const handleAddWaterGlass = () => {
     const todayKey = getDateKey();
+    const baseNow = state.water.dateKey === todayKey ? state.water.glassesTaken : 0;
+    const nextNow = Math.min(state.water.dailyGoal, baseNow + 1);
+    const changedNow = nextNow !== baseNow;
+
     setState((prev) => {
       const baseCount = prev.water.dateKey === todayKey ? prev.water.glassesTaken : 0;
       const nextCount = Math.min(prev.water.dailyGoal, baseCount + 1);
@@ -328,9 +457,19 @@ export default function App() {
           : prev.activities,
       };
     });
+
+    if (changedNow) {
+      void postCloudHealth(buildWaterPayload(nextNow, state.water.dailyGoal)).then((ok) => {
+        if (ok) setCloudStatus('cloud');
+        else setCloudStatus('offline');
+      });
+    }
   };
 
   const handleRemoveWaterGlass = () => {
+    const nextNow = Math.max(0, state.water.glassesTaken - 1);
+    const changedNow = nextNow !== state.water.glassesTaken;
+
     setState((prev) => ({
       ...prev,
       water: {
@@ -338,6 +477,13 @@ export default function App() {
         glassesTaken: Math.max(0, prev.water.glassesTaken - 1),
       },
     }));
+
+    if (changedNow) {
+      void postCloudHealth(buildWaterPayload(nextNow, state.water.dailyGoal)).then((ok) => {
+        if (ok) setCloudStatus('cloud');
+        else setCloudStatus('offline');
+      });
+    }
   };
 
   const handleSelectSymptom = (symptom: SymptomType) => {
@@ -363,6 +509,11 @@ export default function App() {
         }),
       ),
     }));
+
+    void postCloudHealth(buildSymptomPayload(symptom)).then((ok) => {
+      if (ok) setCloudStatus('cloud');
+      else setCloudStatus('offline');
+    });
   };
 
   const handleChangeFontScale = (level: FontScaleLevel) => {
@@ -546,7 +697,12 @@ export default function App() {
       <footer className="hidden lg:block border-t border-slate-200/70 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5 text-xs text-slate-600">
           <p>
-            Sahabat Sehat Ibu · Data tersimpan lokal di perangkat Anda (offline)
+            Sahabat Sehat Ibu ·{' '}
+            {cloudStatus === 'cloud'
+              ? 'Tersimpan di Cloud (D1)'
+              : cloudStatus === 'syncing'
+                ? 'Menyinkronkan ke Cloud (D1)...'
+                : 'Data tersimpan lokal di perangkat Anda (offline)'}
           </p>
           <button
             type="button"
