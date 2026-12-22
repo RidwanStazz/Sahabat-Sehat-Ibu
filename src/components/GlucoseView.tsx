@@ -39,6 +39,7 @@ interface GlucoseViewProps {
   onDeleteRecord: (id: string) => void;
   onOpenLogActivity: () => void;
   onDeleteActivity: (id: string) => void;
+  readOnly?: boolean;
 }
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -54,6 +55,7 @@ export function GlucoseView({
   onDeleteRecord,
   onOpenLogActivity,
   onDeleteActivity,
+  readOnly = false,
 }: GlucoseViewProps) {
   const [rawValue, setRawValue] = useState('');
   const [category, setCategory] = useState<GlucoseCategory>('puasa');
@@ -112,12 +114,18 @@ export function GlucoseView({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">
-            {subTab === 'riwayat' ? 'Riwayat & Analisis Aktivitas' : 'Cek & Riwayat Gula Darah'}
+            {subTab === 'riwayat'
+              ? 'Riwayat & Analisis Aktivitas'
+              : readOnly
+                ? 'Pantau Gula Darah Ibu'
+                : 'Cek & Riwayat Gula Darah'}
           </h1>
           <p className="mt-1 text-base text-slate-600">
             {subTab === 'riwayat'
               ? 'Pantau tren gula darah, kepatuhan obat, air putih, gejala, dan aktivitas harian Ibu.'
-              : 'Ketik angka hasil alat cek menggunakan tombol besar di bawah.'}
+              : readOnly
+                ? 'Grafik tren dan daftar riwayat hasil cek gula darah Ibu (hanya lihat).'
+                : 'Ketik angka hasil alat cek menggunakan tombol besar di bawah.'}
           </p>
         </div>
 
@@ -146,7 +154,7 @@ export function GlucoseView({
               : 'text-slate-700 hover:bg-slate-100'
           }`}
         >
-          Cek Gula Darah
+          {readOnly ? 'Grafik & Riwayat' : 'Cek Gula Darah'}
         </button>
         <button
           type="button"
@@ -171,10 +179,12 @@ export function GlucoseView({
           contact={contact}
           onOpenLogActivity={onOpenLogActivity}
           onDeleteActivity={onDeleteActivity}
+          readOnly={readOnly}
         />
       ) : (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         {/* Custom Large Keypad Input */}
+        {!readOnly && (
         <section aria-labelledby="input-gula-heading" className="soft-card p-6 lg:col-span-5">
           <h2 id="input-gula-heading" className="text-lg font-extrabold text-slate-900">
             Catat Hasil Baru
@@ -309,9 +319,10 @@ export function GlucoseView({
             Simpan Hasil
           </button>
         </section>
+        )}
 
         {/* Chart + Summary Stats + History List */}
-        <div className="space-y-6 lg:col-span-7">
+        <div className={`space-y-6 ${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
           <section aria-labelledby="grafik-gula-heading" className="soft-card p-6">
             <h2 id="grafik-gula-heading" className="text-lg font-extrabold text-slate-900">
               Grafik Tren Gula Darah
@@ -378,14 +389,16 @@ export function GlucoseView({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => onDeleteRecord(rec.id)}
-                        aria-label={`Hapus hasil ${rec.value} mg/dL`}
-                        className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors"
-                      >
-                        <Trash2 className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                      </button>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecord(rec.id)}
+                          aria-label={`Hapus hasil ${rec.value} mg/dL`}
+                          className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors"
+                        >
+                          <Trash2 className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                        </button>
+                      )}
                     </li>
                   );
                 })}

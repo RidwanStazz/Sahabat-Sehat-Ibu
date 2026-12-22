@@ -1,11 +1,12 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
-import { Bell, Camera, CheckCircle2, Download, Droplets, Palette, RotateCcw, Type, Volume2 } from 'lucide-react';
-import { AppSettings, AppThemeId, EmergencyContact, FontScaleLevel } from '../types/health';
+import { Bell, Camera, CheckCircle2, Download, Droplets, Eye, Heart, Palette, RotateCcw, Type, Volume2 } from 'lucide-react';
+import { AppSettings, AppThemeId, EmergencyContact, FontScaleLevel, UserRole } from '../types/health';
 import { FONT_SCALE_OPTIONS } from '../utils/healthLogic';
 import { playGentleReminderChime } from '../utils/sound';
 import { APP_LOGO_URL, DEFAULT_IBU_AVATAR_URL, processProfilePhotoFile } from '../utils/imageHelper';
 import { CloudSyncStatus } from '../utils/cloudSync';
 import { APP_THEMES, normalizeThemeId } from '../utils/theme';
+import { getRoleMeta } from '../utils/role';
 import { PWAInstallCard } from './PWAInstallBanner';
 
 interface SettingsViewProps {
@@ -20,6 +21,9 @@ interface SettingsViewProps {
   onChangeMotherPhoto: (dataUrl: string) => Promise<boolean>;
   onResetMotherPhoto: () => Promise<boolean>;
   onChangeTheme: (theme: AppThemeId) => void;
+  role: UserRole;
+  readOnly?: boolean;
+  onSwitchRole: () => void;
 }
 
 export function SettingsView({
@@ -34,6 +38,9 @@ export function SettingsView({
   onChangeMotherPhoto,
   onResetMotherPhoto,
   onChangeTheme,
+  role,
+  readOnly = false,
+  onSwitchRole,
 }: SettingsViewProps) {
   const [motherName, setMotherName] = useState(settings.contact.motherName);
   const [childName, setChildName] = useState(settings.contact.childName);
@@ -120,9 +127,46 @@ export function SettingsView({
       <div>
         <h1 className="text-2xl font-extrabold text-slate-900">Pengaturan</h1>
         <p className="mt-1 text-base text-slate-600">
-          Sesuaikan foto profil Ibu, logo aplikasi, tema warna, ukuran huruf, pengingat harian, dan kontak darurat SOS.
+          {readOnly
+            ? 'Atur ukuran huruf atau tema tampilan lokal di perangkat ini, serta lihat informasi kontak darurat Ibu.'
+            : 'Sesuaikan foto profil Ibu, logo aplikasi, tema warna, ukuran huruf, pengingat harian, dan kontak darurat SOS.'}
         </p>
       </div>
+
+      {/* Role Switcher Card */}
+      <section aria-labelledby="peran-aplikasi-heading" className="soft-card p-6">
+        <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${
+                role === 'ibu' ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-800'
+              }`}
+            >
+              {role === 'ibu' ? (
+                <Heart className="h-6 w-6" aria-hidden="true" />
+              ) : (
+                <Eye className="h-6 w-6" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 id="peran-aplikasi-heading" className="text-lg font-extrabold text-slate-900">
+                Peran Aktif: {getRoleMeta(role).shortLabel}
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                {getRoleMeta(role).description}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onSwitchRole}
+            className="flex min-h-[50px] w-full sm:w-auto shrink-0 items-center justify-center rounded-2xl bg-slate-100 px-5 py-2.5 text-sm font-extrabold text-slate-900 hover:bg-slate-200 transition-colors whitespace-nowrap"
+          >
+            Ganti Peran
+          </button>
+        </div>
+      </section>
 
       {/* Install as Web APK (PWA) */}
       <PWAInstallCard />
@@ -156,34 +200,36 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-teal-700 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
-              >
-                <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Ganti Foto Ibu</span>
-              </button>
-              {hasCustomPhoto && (
+            {!readOnly && (
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={handleResetPhoto}
-                  className="flex min-h-[50px] items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-teal-700 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
                 >
-                  <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Foto Awal</span>
+                  <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Ganti Foto Ibu</span>
                 </button>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handlePhotoChange}
-                className="sr-only"
-                aria-label="Pilih foto profil Ibu dari galeri atau kamera"
-              />
-            </div>
+                {hasCustomPhoto && (
+                  <button
+                    type="button"
+                    onClick={handleResetPhoto}
+                    className="flex min-h-[50px] items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Foto Awal</span>
+                  </button>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoChange}
+                  className="sr-only"
+                  aria-label="Pilih foto profil Ibu dari galeri atau kamera"
+                />
+              </div>
+            )}
 
             {photoNotice && (
               <p role="status" className="mt-3 flex items-center gap-1.5 text-xs font-bold text-emerald-800">
@@ -241,7 +287,9 @@ export function SettingsView({
                 Pengaturan Tampilan (Ukuran Huruf)
               </h2>
               <p className="text-sm text-slate-600">
-                Perubahan langsung berlaku di semua halaman dan tersimpan otomatis.
+                {readOnly
+                  ? 'Berlaku lokal di perangkat ini agar nyaman dibaca.'
+                  : 'Perubahan langsung berlaku di semua halaman dan tersimpan otomatis.'}
               </p>
             </div>
           </div>
@@ -318,8 +366,9 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={onToggleAlarmSound}
+                disabled={readOnly}
                 aria-pressed={settings.alarmSoundEnabled}
-                className={`min-h-[46px] w-full sm:w-auto shrink-0 rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
+                className={`min-h-[46px] w-full sm:w-auto shrink-0 rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap disabled:opacity-75 disabled:cursor-default ${
                   settings.alarmSoundEnabled
                     ? 'bg-teal-700 text-white'
                     : 'bg-slate-200 text-slate-700'
@@ -340,8 +389,9 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={onToggleWaterReminder}
+                disabled={readOnly}
                 aria-pressed={settings.waterReminderEnabled}
-                className={`min-h-[46px] w-full sm:w-auto shrink-0 rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
+                className={`min-h-[46px] w-full sm:w-auto shrink-0 rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap disabled:opacity-75 disabled:cursor-default ${
                   settings.waterReminderEnabled
                     ? 'bg-teal-700 text-white'
                     : 'bg-slate-200 text-slate-700'
@@ -356,8 +406,9 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={() => onChangeWaterInterval(2)}
+                  disabled={readOnly}
                   aria-pressed={waterIntervalHours === 2}
-                  className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors ${
+                  className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors disabled:opacity-75 disabled:cursor-default ${
                     waterIntervalHours === 2
                       ? 'bg-teal-700 text-white'
                       : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
@@ -368,8 +419,9 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={() => onChangeWaterInterval(3)}
+                  disabled={readOnly}
                   aria-pressed={waterIntervalHours === 3}
-                  className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors ${
+                  className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors disabled:opacity-75 disabled:cursor-default ${
                     waterIntervalHours === 3
                       ? 'bg-teal-700 text-white'
                       : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
@@ -399,7 +451,9 @@ export function SettingsView({
                   Tema Warna Tampilan
                 </h2>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  Pilih nuansa warna yang paling nyaman untuk mata Ibu.
+                  {readOnly
+                    ? 'Pilihan tema ini berlaku lokal di perangkat Anda.'
+                    : 'Pilih nuansa warna yang paling nyaman untuk mata Ibu.'}
                 </p>
               </div>
             </div>
@@ -459,9 +513,10 @@ export function SettingsView({
             <input
               id="contact-mother"
               type="text"
+              readOnly={readOnly}
               value={motherName}
               onChange={(e) => setMotherName(e.target.value)}
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+              className={`mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 px-4 text-base text-slate-900 ${readOnly ? 'bg-[#F7F9FC]' : 'bg-white'}`}
             />
           </div>
 
@@ -472,9 +527,10 @@ export function SettingsView({
             <input
               id="contact-child-name"
               type="text"
+              readOnly={readOnly}
               value={childName}
               onChange={(e) => setChildName(e.target.value)}
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+              className={`mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 px-4 text-base text-slate-900 ${readOnly ? 'bg-[#F7F9FC]' : 'bg-white'}`}
             />
           </div>
 
@@ -485,10 +541,11 @@ export function SettingsView({
             <input
               id="contact-child-phone"
               type="tel"
+              readOnly={readOnly}
               value={childPhone}
               onChange={(e) => setChildPhone(e.target.value)}
               placeholder="081234567890"
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 tabular-nums"
+              className={`mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 px-4 font-mono text-base text-slate-900 tabular-nums ${readOnly ? 'bg-[#F7F9FC]' : 'bg-white'}`}
             />
           </div>
 
@@ -499,9 +556,10 @@ export function SettingsView({
             <input
               id="contact-doctor-name"
               type="text"
+              readOnly={readOnly}
               value={doctorName}
               onChange={(e) => setDoctorName(e.target.value)}
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+              className={`mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 px-4 text-base text-slate-900 ${readOnly ? 'bg-[#F7F9FC]' : 'bg-white'}`}
             />
           </div>
 
@@ -512,10 +570,11 @@ export function SettingsView({
             <input
               id="contact-doctor-phone"
               type="tel"
+              readOnly={readOnly}
               value={doctorPhone}
               onChange={(e) => setDoctorPhone(e.target.value)}
               placeholder="081298765432"
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 tabular-nums"
+              className={`mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 px-4 font-mono text-base text-slate-900 tabular-nums ${readOnly ? 'bg-[#F7F9FC]' : 'bg-white'}`}
             />
           </div>
 
@@ -526,26 +585,35 @@ export function SettingsView({
             <input
               id="contact-address"
               type="text"
+              readOnly={readOnly}
               value={homeAddress}
               onChange={(e) => setHomeAddress(e.target.value)}
-              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+              className={`mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 px-4 text-base text-slate-900 ${readOnly ? 'bg-[#F7F9FC]' : 'bg-white'}`}
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-4 md:col-span-2 pt-2">
-            <button
-              type="submit"
-              disabled={savingContact}
-              className="flex min-h-[56px] w-full sm:w-auto items-center justify-center rounded-2xl bg-teal-700 px-8 py-3 text-base font-extrabold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors"
-            >
-              {savingContact ? 'Menyimpan...' : 'Simpan Kontak Darurat'}
-            </button>
-
-            {savedNotice && (
-              <p role="status" className="flex items-center gap-2 text-sm font-bold text-emerald-800">
-                <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>{savedNotice}</span>
+            {readOnly ? (
+              <p className="text-sm font-semibold text-slate-600">
+                Mode Monitoring hanya dapat melihat kontak. Untuk mengubah, ganti ke peran Ibu.
               </p>
+            ) : (
+              <>
+                <button
+                  type="submit"
+                  disabled={savingContact}
+                  className="flex min-h-[56px] w-full sm:w-auto items-center justify-center rounded-2xl bg-teal-700 px-8 py-3 text-base font-extrabold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors"
+                >
+                  {savingContact ? 'Menyimpan...' : 'Simpan Kontak Darurat'}
+                </button>
+
+                {savedNotice && (
+                  <p role="status" className="flex items-center gap-2 text-sm font-bold text-emerald-800">
+                    <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span>{savedNotice}</span>
+                  </p>
+                )}
+              </>
             )}
           </div>
         </form>

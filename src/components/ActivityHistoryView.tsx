@@ -39,6 +39,7 @@ interface ActivityHistoryViewProps {
   contact: EmergencyContact;
   onOpenLogActivity: () => void;
   onDeleteActivity: (id: string) => void;
+  readOnly?: boolean;
 }
 
 const PERIOD_OPTIONS: Array<{ value: 7 | 30 | 'all'; label: string }> = [
@@ -94,6 +95,7 @@ export function ActivityHistoryView({
   contact,
   onOpenLogActivity,
   onDeleteActivity,
+  readOnly = false,
 }: ActivityHistoryViewProps) {
   const [period, setPeriod] = useState<7 | 30 | 'all'>(7);
   const [typeFilter, setTypeFilter] = useState<ActivityType | 'all'>('all');
@@ -154,21 +156,23 @@ export function ActivityHistoryView({
           })}
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-          <button
-            type="button"
-            onClick={onOpenLogActivity}
-            className="flex min-h-[50px] items-center justify-center gap-1.5 rounded-2xl bg-teal-700 px-3.5 sm:px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Catat Aktivitas</span>
-          </button>
+        <div className={readOnly ? 'w-full sm:w-auto' : 'grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center'}>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={onOpenLogActivity}
+              className="flex min-h-[50px] items-center justify-center gap-1.5 rounded-2xl bg-teal-700 px-3.5 sm:px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Catat Aktivitas</span>
+            </button>
+          )}
 
           <a
             href={waUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex min-h-[50px] items-center justify-center gap-1.5 rounded-2xl bg-[#15803D] px-3.5 sm:px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-[#166534] transition-colors whitespace-nowrap"
+            className="flex min-h-[50px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-2xl bg-[#15803D] px-3.5 sm:px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-[#166534] transition-colors whitespace-nowrap"
           >
             <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Kirim Analisis WA</span>
@@ -372,7 +376,9 @@ export function ActivityHistoryView({
               Belum ada aktivitas pada filter ini
             </p>
             <p className="mt-1 text-sm text-slate-600">
-              Coba ubah rentang waktu atau tekan tombol Catat Aktivitas untuk menambah catatan baru.
+              {readOnly
+                ? 'Coba ubah rentang waktu atau kata pencarian di atas.'
+                : 'Coba ubah rentang waktu atau tekan tombol Catat Aktivitas untuk menambah catatan baru.'}
             </p>
           </div>
         ) : (
@@ -423,35 +429,37 @@ export function ActivityHistoryView({
                           </div>
                         </div>
 
-                        {isDeleting ? (
-                          <div className="flex items-center gap-1.5 rounded-xl bg-red-50 px-2.5 py-1.5">
+                        {!readOnly && (
+                          isDeleting ? (
+                            <div className="flex items-center gap-1.5 rounded-xl bg-red-50 px-2.5 py-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[36px] rounded-lg bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteActivity(item.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="min-h-[36px] rounded-lg bg-red-700 px-2.5 text-xs font-bold text-white hover:bg-red-800"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="min-h-[36px] rounded-lg bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              aria-label={`Hapus catatan ${item.title}`}
+                              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors"
                             >
-                              Batal
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDeleteActivity(item.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="min-h-[36px] rounded-lg bg-red-700 px-2.5 text-xs font-bold text-white hover:bg-red-800"
-                            >
-                              Hapus
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(item.id)}
-                            aria-label={`Hapus catatan ${item.title}`}
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors"
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          </button>
+                          )
                         )}
                       </li>
                     );

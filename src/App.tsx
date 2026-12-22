@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Droplets,
+  Eye,
   Home,
   Pill,
   Settings,
@@ -16,6 +17,7 @@ import {
   Medication,
   PersistedHealthState,
   SymptomType,
+  UserRole,
 } from './types/health';
 import {
   CATEGORY_LABELS,
@@ -39,9 +41,11 @@ import { SosModal } from './components/SosModal';
 import { FontScaleModal } from './components/FontScaleModal';
 import { ThemeModal } from './components/ThemeModal';
 import { ActivityLogModal } from './components/ActivityLogModal';
+import { RoleSelectorScreen } from './components/RoleSelectorScreen';
 import { OfflineIndicator, PWAInstallPromptStrip } from './components/PWAInstallBanner';
 import { APP_LOGO_URL } from './utils/imageHelper';
 import { applyThemeToDocument } from './utils/theme';
+import { canEditHealthData, loadStoredRole, saveStoredRole } from './utils/role';
 import { syncRemindersToAndroid } from './nativeReminder';
 import {
   applyCloudSettingsToState,
@@ -97,6 +101,12 @@ function toAndroidReminderPayload(meds: Medication[]) {
 }
 
 export default function App() {
+  const [role, setRole] = useState<UserRole | null>(() => loadStoredRole());
+  const [showRolePicker, setShowRolePicker] = useState(false);
+  const roleRef = useRef<UserRole | null>(role);
+  roleRef.current = role;
+  const isReadOnly = role === 'monitoring';
+
   const [state, setState] = useState<PersistedHealthState>(() =>
     createEmptyClinicalState(loadSettingsOnly()),
   );
@@ -111,6 +121,18 @@ export default function App() {
   const [fontModalOpen, setFontModalOpen] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [activityModalOpen, setActivityModalOpen] = useState(false);
+
+  const handleSelectRole = (nextRole: UserRole) => {
+    saveStoredRole(nextRole);
+    roleRef.current = nextRole;
+    setRole(nextRole);
+    setShowRolePicker(false);
+    setActivityModalOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (nextRole === 'ibu') {
+      void syncRemindersToAndroid(toAndroidReminderPayload(medicationsRef.current));
+    }
+  };
 
   const navigateToTab = (tab: AppTab, nextGlucoseSubTab?: 'cek' | 'riwayat') => {
     if (nextGlucoseSubTab) setGlucoseSubTab(nextGlucoseSubTab);
@@ -204,7 +226,7 @@ export default function App() {
       return false;
     }
     applyD1Snapshot(healthRows, medsResult, settingsResult);
-    if (medsResult !== null) {
+    if (medsResult !== null && canEditHealthData(roleRef.current)) {
       const mapped = mapMedicationsToState(
         medsResult.medications,
         medsResult.logs,
@@ -238,12 +260,14 @@ export default function App() {
         setPendingCount(loadOfflineQueue().length);
         setCloudStatus('offline');
         hydratedRef.current = true;
-        await syncRemindersToAndroid(toAndroidReminderPayload(cached.medications));
+        if (canEditHealthData(roleRef.current)) {
+          await syncRemindersToAndroid(toAndroidReminderPayload(cached.medications));
+        }
         return;
       }
 
       const queued = loadOfflineQueue();
-      if (queued.length > 0) {
+      if (queued.length > 0 && canEditHealthData(roleRef.current)) {
         const flushResult = await flushOfflineQueue(queued);
         if (!active) return;
         saveOfflineQueue(flushResult.remaining);
@@ -252,7 +276,7 @@ export default function App() {
           await refreshFromCloud();
         } else {
           applyD1Snapshot(initialHealth, initialMeds, initialSettings);
-          if (initialMeds !== null) {
+          if (initialMeds !== null && canEditHealthData(roleRef.current)) {
             const mapped = mapMedicationsToState(
               initialMeds.medications,
               initialMeds.logs,
@@ -265,7 +289,7 @@ export default function App() {
         setCloudStatus(flushResult.hadError ? 'offline' : 'cloud');
       } else {
         applyD1Snapshot(initialHealth, initialMeds, initialSettings);
-        if (initialMeds !== null) {
+        if (initialMeds !== null && canEditHealthData(roleRef.current)) {
           const mapped = mapMedicationsToState(
             initialMeds.medications,
             initialMeds.logs,
@@ -274,7 +298,7 @@ export default function App() {
           );
           await syncRemindersToAndroid(toAndroidReminderPayload(mapped.medications));
         }
-        setPendingCount(0);
+        setPendingCount(canEditHealthData(roleRef.current) ? 0 : queued.length);
         setCloudStatus('cloud');
       }
       hydratedRef.current = true;
@@ -319,6 +343,7 @@ export default function App() {
 
   const handleOpenSos = () => {
     setSosOpen(true);
+    if (!canEditHealthData(roleRef.current)) return;
     const payload = buildSosPayload();
     void (async () => {
       const ok = await postCloudHealth(payload);
@@ -353,6 +378,7 @@ export default function App() {
     severity: ActivitySeverity;
     timestamp: string;
   }) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const payload = buildActivityPayload(input.title, input.detail, input.severity);
     void (async () => {
       const ok = await postCloudHealth(payload);
@@ -383,6 +409,7 @@ export default function App() {
   };
 
   const handleDeleteActivity = (id: string) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const d1Id = extractD1HealthLogId(id);
     if (d1Id !== null) {
       void (async () => {
@@ -412,6 +439,7 @@ export default function App() {
   };
 
   const handleToggleMedication = (medId: string) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const todayKey = getDateKey();
     const targetNow = state.medications.find((m) => m.id === medId);
     const nextValNow = targetNow ? !targetNow.takenDates[todayKey] : true;
@@ -471,6 +499,7 @@ export default function App() {
   };
 
   const handleAddMedication = (med: Omit<Medication, 'id' | 'takenDates'>) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const payload = buildAddMedicationPayload(med);
     void (async () => {
       const ok = await postCloudMedication(payload);
@@ -512,6 +541,7 @@ export default function App() {
     medId: string,
     med: Omit<Medication, 'id' | 'takenDates'>,
   ) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const applyLocalUpdate = () => {
       setState((prev) => ({
         ...prev,
@@ -580,6 +610,7 @@ export default function App() {
   };
 
   const handleToggleMedicationReminder = (medId: string) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const nextMeds = state.medications.map((m) =>
       m.id === medId ? { ...m, enabled: !m.enabled } : m,
     );
@@ -620,6 +651,7 @@ export default function App() {
   };
 
   const handleDeleteMedication = (medId: string) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const applyLocalDelete = () => {
       setState((prev) => {
         const target = prev.medications.find((m) => m.id === medId);
@@ -669,6 +701,7 @@ export default function App() {
   };
 
   const handleAddGlucose = (value: number, category: GlucoseCategory, note?: string) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const payload = buildGlucosePayload(value, category, note);
     void (async () => {
       const ok = await postCloudHealth(payload);
@@ -714,6 +747,7 @@ export default function App() {
   };
 
   const handleDeleteGlucose = (id: string) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const d1Id = extractD1HealthLogId(id);
     if (d1Id !== null) {
       void (async () => {
@@ -744,6 +778,7 @@ export default function App() {
   };
 
   const handleAddWaterGlass = () => {
+    if (!canEditHealthData(roleRef.current)) return;
     const todayKey = getDateKey();
     const baseNow = state.water.dateKey === todayKey ? state.water.glassesTaken : 0;
     const nextNow = Math.min(state.water.dailyGoal, baseNow + 1);
@@ -788,6 +823,7 @@ export default function App() {
   };
 
   const handleRemoveWaterGlass = () => {
+    if (!canEditHealthData(roleRef.current)) return;
     const nextNow = Math.max(0, state.water.glassesTaken - 1);
     if (nextNow === state.water.glassesTaken) return;
     const payload = buildWaterPayload(nextNow, state.water.dailyGoal);
@@ -815,6 +851,7 @@ export default function App() {
   };
 
   const handleSelectSymptom = (symptom: SymptomType) => {
+    if (!canEditHealthData(roleRef.current)) return;
     const payload = buildSymptomPayload(symptom);
     void (async () => {
       const ok = await postCloudHealth(payload);
@@ -878,7 +915,9 @@ export default function App() {
       ...prev,
       settings: { ...prev.settings, fontScale: level },
     }));
-    void syncSettingsToCloud(nextSettings, state.water.intervalHours);
+    if (canEditHealthData(roleRef.current)) {
+      void syncSettingsToCloud(nextSettings, state.water.intervalHours);
+    }
   };
 
   const handleChangeTheme = (theme: AppThemeId) => {
@@ -887,10 +926,13 @@ export default function App() {
       ...prev,
       settings: { ...prev.settings, theme },
     }));
-    void syncSettingsToCloud(nextSettings, state.water.intervalHours);
+    if (canEditHealthData(roleRef.current)) {
+      void syncSettingsToCloud(nextSettings, state.water.intervalHours);
+    }
   };
 
   const handleSaveContact = async (contact: EmergencyContact): Promise<boolean> => {
+    if (!canEditHealthData(roleRef.current)) return false;
     const nextSettings = { ...state.settings, contact };
     setState((prev) => ({
       ...prev,
@@ -900,6 +942,7 @@ export default function App() {
   };
 
   const handleToggleAlarmSound = () => {
+    if (!canEditHealthData(roleRef.current)) return;
     const nextSettings = {
       ...state.settings,
       alarmSoundEnabled: !state.settings.alarmSoundEnabled,
@@ -912,6 +955,7 @@ export default function App() {
   };
 
   const handleToggleWaterReminder = () => {
+    if (!canEditHealthData(roleRef.current)) return;
     const nextSettings = {
       ...state.settings,
       waterReminderEnabled: !state.settings.waterReminderEnabled,
@@ -924,6 +968,7 @@ export default function App() {
   };
 
   const handleChangeWaterInterval = (hours: 2 | 3) => {
+    if (!canEditHealthData(roleRef.current)) return;
     setState((prev) => ({
       ...prev,
       water: { ...prev.water, intervalHours: hours },
@@ -932,6 +977,7 @@ export default function App() {
   };
 
   const handleChangeMotherPhoto = async (dataUrl: string): Promise<boolean> => {
+    if (!canEditHealthData(roleRef.current)) return false;
     const nextSettings = { ...state.settings, motherPhotoDataUrl: dataUrl };
     setState((prev) => ({
       ...prev,
@@ -941,6 +987,7 @@ export default function App() {
   };
 
   const handleResetMotherPhoto = async (): Promise<boolean> => {
+    if (!canEditHealthData(roleRef.current)) return false;
     const nextSettings = { ...state.settings };
     delete nextSettings.motherPhotoDataUrl;
     setState((prev) => {
@@ -953,6 +1000,16 @@ export default function App() {
     });
     return syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
+
+  if (role === null || showRolePicker) {
+    return (
+      <RoleSelectorScreen
+        currentRole={role}
+        onSelectRole={handleSelectRole}
+        onCancel={role ? () => setShowRolePicker(false) : undefined}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A]">
@@ -1019,6 +1076,27 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-4 pt-5 pb-8 lg:px-6 lg:pt-8 lg:pb-12">
+        {isReadOnly && (
+          <div
+            role="status"
+            data-testid="monitoring-banner"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-3 text-teal-950"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Eye className="h-5 w-5 shrink-0 text-teal-800" aria-hidden="true" />
+              <p className="text-sm font-bold leading-snug">
+                Mode Monitoring (Hanya Lihat) — Data tidak dapat diubah.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRolePicker(true)}
+              className="min-h-[38px] shrink-0 rounded-xl bg-white px-3.5 py-1.5 text-xs font-extrabold text-teal-800 shadow-xs hover:bg-teal-100/60 transition-colors whitespace-nowrap"
+            >
+              Ganti Peran
+            </button>
+          </div>
+        )}
         <PWAInstallPromptStrip />
         {activeTab === 'beranda' && (
           <HomeView
@@ -1042,6 +1120,7 @@ export default function App() {
             onOpenSos={handleOpenSos}
             currentTheme={state.settings.theme}
             onOpenThemeModal={() => setThemeModalOpen(true)}
+            readOnly={isReadOnly}
           />
         )}
 
@@ -1053,6 +1132,7 @@ export default function App() {
             onAddMedication={handleAddMedication}
             onUpdateMedication={handleUpdateMedication}
             onDeleteMedication={handleDeleteMedication}
+            readOnly={isReadOnly}
           />
         )}
 
@@ -1068,6 +1148,7 @@ export default function App() {
             onDeleteRecord={handleDeleteGlucose}
             onOpenLogActivity={() => setActivityModalOpen(true)}
             onDeleteActivity={handleDeleteActivity}
+            readOnly={isReadOnly}
           />
         )}
 
@@ -1084,6 +1165,9 @@ export default function App() {
             onChangeMotherPhoto={handleChangeMotherPhoto}
             onResetMotherPhoto={handleResetMotherPhoto}
             onChangeTheme={handleChangeTheme}
+            role={role}
+            readOnly={isReadOnly}
+            onSwitchRole={() => setShowRolePicker(true)}
           />
         )}
       </main>
@@ -1162,11 +1246,13 @@ export default function App() {
         onClose={() => setThemeModalOpen(false)}
       />
 
-      <ActivityLogModal
-        open={activityModalOpen}
-        onClose={() => setActivityModalOpen(false)}
-        onSave={handleLogManualActivity}
-      />
+      {!isReadOnly && (
+        <ActivityLogModal
+          open={activityModalOpen}
+          onClose={() => setActivityModalOpen(false)}
+          onSave={handleLogManualActivity}
+        />
+      )}
 
       <OfflineIndicator />
     </div>

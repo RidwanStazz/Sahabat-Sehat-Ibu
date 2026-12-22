@@ -1,5 +1,7 @@
 export type AppTab = 'beranda' | 'obat' | 'gula' | 'pengaturan';
 
+export type UserRole = 'ibu' | 'monitoring';
+
 export type GlucoseCategory = 'puasa' | 'setelah_makan' | 'sewaktu';
 
 export type GlucoseStatusLevel = 'normal' | 'waspada' | 'bahaya_tinggi' | 'bahaya_rendah';

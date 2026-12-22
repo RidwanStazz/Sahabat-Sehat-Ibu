@@ -61,6 +61,7 @@ interface HomeViewProps {
   onOpenSos: () => void;
   currentTheme?: AppThemeId;
   onOpenThemeModal: () => void;
+  readOnly?: boolean;
 }
 
 export function HomeView({
@@ -84,6 +85,7 @@ export function HomeView({
   onOpenSos,
   currentTheme,
   onOpenThemeModal,
+  readOnly = false,
 }: HomeViewProps) {
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
@@ -173,23 +175,27 @@ export function HomeView({
                       {(motherName || 'I').charAt(0)}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label="Ganti foto Ibu"
-                    title="Ganti foto Ibu"
-                    className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-teal-700 text-white shadow-md hover:bg-teal-800 transition-colors"
-                  >
-                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleAvatarFileChange}
-                    className="sr-only"
-                    aria-label="Unggah foto baru Ibu"
-                  />
+                  {!readOnly && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        aria-label="Ganti foto Ibu"
+                        title="Ganti foto Ibu"
+                        className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-teal-700 text-white shadow-md hover:bg-teal-800 transition-colors"
+                      >
+                        <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarFileChange}
+                        className="sr-only"
+                        aria-label="Unggah foto baru Ibu"
+                      />
+                    </>
+                  )}
                 </div>
                 <div className="min-w-0 text-white">
                   <h1 className="text-xl font-extrabold leading-tight [text-wrap:balance]">
@@ -289,32 +295,40 @@ export function HomeView({
                   Belum ada catatan gula darah hari ini
                 </p>
                 <p className="mt-2 text-base text-slate-600">
-                  Ketuk tombol di bawah untuk mencatat hasil cek gula darah pertama Ibu.
+                  {readOnly
+                    ? 'Data gula darah yang dicatat Ibu akan tampil di sini.'
+                    : 'Ketuk tombol di bawah untuk mencatat hasil cek gula darah pertama Ibu.'}
                 </p>
               </div>
             )}
           </div>
 
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onOpenGlucose}
-              className="flex min-h-[58px] flex-1 min-w-[200px] items-center justify-center gap-2.5 rounded-2xl bg-teal-700 px-6 py-3.5 text-base font-bold text-white shadow-sm hover:bg-teal-800 transition-colors"
-            >
-              <Plus className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>Catat Gula Darah Baru</span>
-            </button>
-            {evaluation && (evaluation.level === 'bahaya_rendah' || evaluation.level === 'bahaya_tinggi') && (
-              <button
-                type="button"
-                onClick={onOpenSos}
-                className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-5 py-3.5 text-base font-bold text-white hover:bg-red-800 transition-colors whitespace-nowrap"
-              >
-                <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>Hubungi SOS</span>
-              </button>
-            )}
-          </div>
+          {(!readOnly ||
+            (evaluation &&
+              (evaluation.level === 'bahaya_rendah' || evaluation.level === 'bahaya_tinggi'))) && (
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={onOpenGlucose}
+                  className="flex min-h-[58px] flex-1 min-w-[200px] items-center justify-center gap-2.5 rounded-2xl bg-teal-700 px-6 py-3.5 text-base font-bold text-white shadow-sm hover:bg-teal-800 transition-colors"
+                >
+                  <Plus className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>Catat Gula Darah Baru</span>
+                </button>
+              )}
+              {evaluation && (evaluation.level === 'bahaya_rendah' || evaluation.level === 'bahaya_tinggi') && (
+                <button
+                  type="button"
+                  onClick={onOpenSos}
+                  className="flex min-h-[58px] items-center justify-center gap-2 rounded-2xl bg-red-700 px-5 py-3.5 text-base font-bold text-white hover:bg-red-800 transition-colors whitespace-nowrap"
+                >
+                  <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>Hubungi SOS</span>
+                </button>
+              )}
+            </div>
+          )}
         </section>
       </div>
 
@@ -334,7 +348,7 @@ export function HomeView({
             onClick={onOpenMedications}
             className="min-h-[44px] text-sm font-bold text-teal-800 hover:text-teal-900 hover:underline whitespace-nowrap"
           >
-            Atur semua obat
+            {readOnly ? 'Lihat semua obat' : 'Atur semua obat'}
           </button>
         </div>
 
@@ -343,13 +357,15 @@ export function HomeView({
             <p className="text-base font-semibold text-slate-700">
               Belum ada jadwal obat yang ditambahkan.
             </p>
-            <button
-              type="button"
-              onClick={onOpenMedications}
-              className="mt-4 inline-flex min-h-[56px] items-center justify-center rounded-2xl bg-teal-700 px-6 py-3 text-base font-bold text-white hover:bg-teal-800 transition-colors"
-            >
-              Tambah Jadwal Obat
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={onOpenMedications}
+                className="mt-4 inline-flex min-h-[56px] items-center justify-center rounded-2xl bg-teal-700 px-6 py-3 text-base font-bold text-white hover:bg-teal-800 transition-colors"
+              >
+                Tambah Jadwal Obat
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -388,28 +404,47 @@ export function HomeView({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onToggleMedication(med.id)}
-                    aria-pressed={isTaken}
-                    className={`mt-5 flex min-h-[58px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-base font-extrabold transition-colors ${
-                      isTaken
-                        ? 'bg-teal-100 text-teal-900 hover:bg-teal-200'
-                        : 'bg-teal-700 text-white hover:bg-teal-800'
-                    }`}
-                  >
-                    {isTaken ? (
-                      <>
-                        <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-                        <span>SUDAH DIMINUM</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check className="h-5 w-5 shrink-0" aria-hidden="true" />
-                        <span>SUDAH MINUM</span>
-                      </>
-                    )}
-                  </button>
+                  {readOnly ? (
+                    <div
+                      className={`mt-5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-extrabold ${
+                        isTaken
+                          ? 'bg-teal-100 text-teal-900'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {isTaken ? (
+                        <>
+                          <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                          <span>Sudah Diminum</span>
+                        </>
+                      ) : (
+                        <span>Belum Diminum</span>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onToggleMedication(med.id)}
+                      aria-pressed={isTaken}
+                      className={`mt-5 flex min-h-[58px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-base font-extrabold transition-colors ${
+                        isTaken
+                          ? 'bg-teal-100 text-teal-900 hover:bg-teal-200'
+                          : 'bg-teal-700 text-white hover:bg-teal-800'
+                      }`}
+                    >
+                      {isTaken ? (
+                        <>
+                          <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                          <span>SUDAH DIMINUM</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check className="h-5 w-5 shrink-0" aria-hidden="true" />
+                          <span>SUDAH MINUM</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </article>
               );
             })}
@@ -446,6 +481,22 @@ export function HomeView({
             <div className="mt-5 grid grid-cols-4 gap-2.5 sm:grid-cols-8 lg:grid-cols-4">
               {Array.from({ length: water.dailyGoal }).map((_, idx) => {
                 const filled = idx < water.glassesTaken;
+                if (readOnly) {
+                  return (
+                    <div
+                      key={idx}
+                      aria-label={`Gelas air ke-${idx + 1}, ${filled ? 'sudah diminum' : 'belum diminum'}`}
+                      className={`flex min-h-[56px] flex-col items-center justify-center rounded-2xl ${
+                        filled ? 'bg-teal-700 text-white' : 'bg-[#F7F9FC] text-slate-500'
+                      }`}
+                    >
+                      <Droplets className="h-5 w-5" aria-hidden="true" />
+                      <span className="mt-1 font-mono text-xs font-bold tabular-nums">
+                        {idx + 1}
+                      </span>
+                    </div>
+                  );
+                }
                 return (
                   <button
                     key={idx}
@@ -469,14 +520,20 @@ export function HomeView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onAddWaterGlass}
-            className="mt-5 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-teal-50 px-5 py-3 text-base font-extrabold text-teal-900 hover:bg-teal-100 transition-colors"
-          >
-            <Plus className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span>Centang 1 Gelas Air Putih</span>
-          </button>
+          {readOnly ? (
+            <div className="mt-5 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-slate-100 px-5 py-2.5 text-sm font-bold text-slate-700">
+              Progress hari ini: {water.glassesTaken} / {water.dailyGoal} gelas
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onAddWaterGlass}
+              className="mt-5 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-teal-50 px-5 py-3 text-base font-extrabold text-teal-900 hover:bg-teal-100 transition-colors"
+            >
+              <Plus className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>Centang 1 Gelas Air Putih</span>
+            </button>
+          )}
         </section>
 
         {/* Quick Symptoms */}
@@ -486,7 +543,9 @@ export function HomeView({
               Catatan Gejala Singkat
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Ketuk bagaimana perasaan badan Ibu saat ini:
+              {readOnly
+                ? 'Ringkasan gejala terakhir yang dicatat Ibu:'
+                : 'Ketuk bagaimana perasaan badan Ibu saat ini:'}
             </p>
 
             <div className="mt-5 grid grid-cols-2 gap-2.5 sm:gap-3">
@@ -499,6 +558,24 @@ export function HomeView({
                     : meta.severity === 'warn'
                       ? 'bg-amber-600 text-white'
                       : 'bg-teal-700 text-white';
+
+                if (readOnly) {
+                  return (
+                    <div
+                      key={key}
+                      className={`flex min-h-[78px] min-w-0 flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2.5 rounded-2xl px-2.5 sm:px-4 py-3 text-center text-sm sm:text-base font-extrabold leading-tight ${
+                        active
+                          ? `${activeBg} shadow-sm`
+                          : 'bg-[#F7F9FC] text-slate-400 opacity-70'
+                      }`}
+                    >
+                      <span className="text-2xl leading-none shrink-0" aria-hidden="true">
+                        {meta.emoji}
+                      </span>
+                      <span className="break-words">{meta.label}</span>
+                    </div>
+                  );
+                }
 
                 return (
                   <button
@@ -569,14 +646,16 @@ export function HomeView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onOpenLogActivity}
-              className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
-            >
-              <Activity className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Catat Aktivitas</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={onOpenLogActivity}
+                className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
+              >
+                <Activity className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Catat Aktivitas</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenHistory}
