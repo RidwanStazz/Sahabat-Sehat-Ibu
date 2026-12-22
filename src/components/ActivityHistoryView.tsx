@@ -133,7 +133,7 @@ export function ActivityHistoryView({
     <div className="space-y-6">
       {/* Actions & Period Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 rounded-2xl bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+        <div className="grid w-full grid-cols-3 gap-1 rounded-2xl bg-white p-1.5 shadow-[0_2px_10px_rgba(15,23,42,0.04)] sm:inline-flex sm:w-auto sm:gap-2">
           {PERIOD_OPTIONS.map((opt) => {
             const active = period === opt.value;
             return (
@@ -142,7 +142,7 @@ export function ActivityHistoryView({
                 type="button"
                 onClick={() => setPeriod(opt.value)}
                 aria-pressed={active}
-                className={`min-h-[44px] rounded-xl px-4 text-sm font-extrabold transition-colors whitespace-nowrap ${
+                className={`min-h-[44px] rounded-xl px-2 sm:px-4 text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-teal-700 text-white'
                     : 'text-slate-700 hover:bg-slate-100'

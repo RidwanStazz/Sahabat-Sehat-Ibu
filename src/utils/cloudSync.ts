@@ -2,10 +2,14 @@ import {
   ActivityLogEntry,
   ActivitySeverity,
   AppSettings,
+  EmergencyContact,
+  FontScaleLevel,
   GlucoseCategory,
   GlucoseRecord,
   Medication,
   MedicationMealTiming,
+  MedicationShape,
+  MedicationSoundTone,
   PersistedHealthState,
   SymptomLog,
   SymptomType,
@@ -28,9 +32,27 @@ export type CloudSyncStatus = 'syncing' | 'cloud' | 'offline';
 
 export const OFFLINE_QUEUE_KEY = 'sahabat_sehat_ibu_offline_queue_v1';
 
+export interface MedicationPref {
+  shape: MedicationShape;
+  enabled: boolean;
+  repeatDays: number[];
+  soundTone: MedicationSoundTone;
+  reminderOffsetMinutes: 0 | 5 | 10 | 15;
+}
+
+export interface CloudSettingsDocument {
+  fontScale: FontScaleLevel;
+  alarmSoundEnabled: boolean;
+  waterReminderEnabled: boolean;
+  waterIntervalHours: 2 | 3;
+  motherPhotoDataUrl?: string;
+  contact: EmergencyContact;
+  medicationPrefs?: Record<string, MedicationPref>;
+}
+
 export interface OfflineMutation {
   id: string;
-  endpoint: '/api/health' | '/api/medications';
+  endpoint: '/api/health' | '/api/medications' | '/api/settings';
   method: 'POST' | 'PUT' | 'DELETE';
   body?: Record<string, unknown>;
   queryId?: number;
@@ -138,7 +160,7 @@ function splitActivityNote(note?: string | null): { title: string; detail?: stri
   };
 }
 
-/** Load only UI settings (font scale, reminders, contacts, photo) without injecting fake clinical seed records. */
+/** Load cached UI settings for fast initial paint / offline fallback (D1 /api/settings overrides on mount). */
 export function loadSettingsOnly(): AppSettings {
   const defaultSettings = createSeedState().settings;
   try {
@@ -175,6 +197,95 @@ export function createEmptyClinicalState(
       intervalHours: 2,
     },
     settings,
+  };
+}
+
+export function buildCloudSettingsPayload(
+  settings: AppSettings,
+  waterIntervalHours: 2 | 3,
+  medications: Medication[],
+): CloudSettingsDocument {
+  const medicationPrefs: Record<string, MedicationPref> = {};
+  for (const m of medications) {
+    if (parseD1NumericId(m.id) !== null) {
+      medicationPrefs[m.id] = {
+        shape: m.shape,
+        enabled: m.enabled,
+        repeatDays: m.repeatDays?.length ? m.repeatDays : [...ALL_DAYS],
+        soundTone: m.soundTone,
+        reminderOffsetMinutes: m.reminderOffsetMinutes,
+      };
+    }
+  }
+
+  return {
+    fontScale: settings.fontScale,
+    alarmSoundEnabled: settings.alarmSoundEnabled,
+    waterReminderEnabled: settings.waterReminderEnabled,
+    waterIntervalHours: waterIntervalHours === 3 ? 3 : 2,
+    ...(settings.motherPhotoDataUrl ? { motherPhotoDataUrl: settings.motherPhotoDataUrl } : {}),
+    contact: {
+      motherName: settings.contact.motherName || 'Ibu',
+      childName: settings.contact.childName || 'Anak',
+      childPhone: settings.contact.childPhone || '',
+      doctorName: settings.contact.doctorName || '',
+      doctorPhone: settings.contact.doctorPhone || '',
+      homeAddress: settings.contact.homeAddress || '',
+    },
+    medicationPrefs,
+  };
+}
+
+export function applyCloudSettingsToState(
+  prev: PersistedHealthState,
+  doc: CloudSettingsDocument,
+): PersistedHealthState {
+  const nextSettings: AppSettings = {
+    fontScale: doc.fontScale || prev.settings.fontScale,
+    alarmSoundEnabled:
+      typeof doc.alarmSoundEnabled === 'boolean'
+        ? doc.alarmSoundEnabled
+        : prev.settings.alarmSoundEnabled,
+    waterReminderEnabled:
+      typeof doc.waterReminderEnabled === 'boolean'
+        ? doc.waterReminderEnabled
+        : prev.settings.waterReminderEnabled,
+    contact: {
+      motherName: doc.contact?.motherName ?? prev.settings.contact.motherName,
+      childName: doc.contact?.childName ?? prev.settings.contact.childName,
+      childPhone: doc.contact?.childPhone ?? prev.settings.contact.childPhone,
+      doctorName: doc.contact?.doctorName ?? prev.settings.contact.doctorName,
+      doctorPhone: doc.contact?.doctorPhone ?? prev.settings.contact.doctorPhone,
+      homeAddress: doc.contact?.homeAddress ?? prev.settings.contact.homeAddress,
+    },
+  };
+  if (doc.motherPhotoDataUrl) {
+    nextSettings.motherPhotoDataUrl = doc.motherPhotoDataUrl;
+  }
+
+  const nextMedications = doc.medicationPrefs
+    ? prev.medications.map((m) => {
+        const pref = doc.medicationPrefs?.[m.id];
+        if (!pref) return m;
+        return {
+          ...m,
+          shape: pref.shape ?? m.shape,
+          enabled: typeof pref.enabled === 'boolean' ? pref.enabled : m.enabled,
+          repeatDays: pref.repeatDays?.length ? pref.repeatDays : m.repeatDays,
+          soundTone: pref.soundTone ?? m.soundTone,
+          reminderOffsetMinutes: pref.reminderOffsetMinutes ?? m.reminderOffsetMinutes,
+        };
+      })
+    : prev.medications;
+
+  return {
+    ...prev,
+    water: {
+      ...prev.water,
+      intervalHours: doc.waterIntervalHours === 3 ? 3 : 2,
+    },
+    medications: nextMedications,
+    settings: nextSettings,
   };
 }
 
@@ -281,10 +392,6 @@ export function buildMedicationTakenPayload(medId: string, taken: boolean) {
   };
 }
 
-/**
- * Strictly maps D1 health_logs into clinical state without mixing in stale localStorage records.
- * When D1 is empty ([]), returns empty arrays and 0 water glasses for today.
- */
 export function mapHealthLogsToState(
   rows: D1HealthLogRow[],
   currentWater: Pick<WaterState, 'dailyGoal' | 'intervalHours'>,
@@ -433,14 +540,11 @@ export function mapHealthLogsToState(
   };
 }
 
-/**
- * Strictly maps D1 medications and medication_logs without overwriting with old localStorage medications or takenDates.
- * Preserves local-only UI reminder preferences (shape, repeatDays, soundTone, offset, enabled) for matching D1 IDs.
- */
 export function mapMedicationsToState(
   medRows: D1MedicationRow[],
   logRows: D1MedicationLogRow[],
   previousMeds: Medication[] = [],
+  cloudPrefs?: Record<string, MedicationPref>,
 ): { medications: Medication[]; logActivities: ActivityLogEntry[] } {
   if (!Array.isArray(medRows) || medRows.length === 0) {
     return { medications: [], logActivities: [] };
@@ -462,6 +566,7 @@ export function mapMedicationsToState(
   const medications: Medication[] = medRows.map((row) => {
     const id = String(row.id);
     const time = row.schedule_time || '08:00';
+    const cloudPref = cloudPrefs?.[id];
     const prefMatch = previousMeds.find((m) => m.id === id);
 
     return {
@@ -471,11 +576,19 @@ export function mapMedicationsToState(
       time,
       period: inferPeriodFromTime(time),
       mealTiming: normalizeMealTiming(row.meal_note),
-      shape: prefMatch?.shape ?? 'tablet',
-      enabled: prefMatch?.enabled ?? true,
-      repeatDays: prefMatch?.repeatDays?.length ? prefMatch.repeatDays : [...ALL_DAYS],
-      soundTone: prefMatch?.soundTone ?? 'lembut',
-      reminderOffsetMinutes: prefMatch?.reminderOffsetMinutes ?? 0,
+      shape: cloudPref?.shape ?? prefMatch?.shape ?? 'tablet',
+      enabled:
+        typeof cloudPref?.enabled === 'boolean'
+          ? cloudPref.enabled
+          : (prefMatch?.enabled ?? true),
+      repeatDays: cloudPref?.repeatDays?.length
+        ? cloudPref.repeatDays
+        : prefMatch?.repeatDays?.length
+          ? prefMatch.repeatDays
+          : [...ALL_DAYS],
+      soundTone: cloudPref?.soundTone ?? prefMatch?.soundTone ?? 'lembut',
+      reminderOffsetMinutes:
+        cloudPref?.reminderOffsetMinutes ?? prefMatch?.reminderOffsetMinutes ?? 0,
       takenDates: takenByMedId.get(id) ?? {},
     };
   });
@@ -540,8 +653,13 @@ export function saveOfflineQueue(queue: OfflineMutation[]): void {
 export function enqueueOfflineMutation(
   mutation: Omit<OfflineMutation, 'id' | 'createdAt'>,
 ): OfflineMutation[] {
+  // Coalesce repeated /api/settings writes so only the newest settings snapshot waits in queue
+  const filtered =
+    mutation.endpoint === '/api/settings'
+      ? loadOfflineQueue().filter((item) => item.endpoint !== '/api/settings')
+      : loadOfflineQueue();
   const next: OfflineMutation[] = [
-    ...loadOfflineQueue(),
+    ...filtered,
     {
       ...mutation,
       id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -552,7 +670,9 @@ export function enqueueOfflineMutation(
   return next;
 }
 
-export async function executeMutationRequest(mutation: Pick<OfflineMutation, 'endpoint' | 'method' | 'body' | 'queryId'>): Promise<boolean> {
+export async function executeMutationRequest(
+  mutation: Pick<OfflineMutation, 'endpoint' | 'method' | 'body' | 'queryId'>,
+): Promise<boolean> {
   const url =
     mutation.method === 'DELETE' && mutation.queryId
       ? `${mutation.endpoint}?id=${mutation.queryId}`
@@ -632,6 +752,32 @@ export async function fetchCloudMedications(): Promise<{
   } catch {
     return null;
   }
+}
+
+export async function fetchCloudSettings(): Promise<{
+  settings: CloudSettingsDocument | null;
+} | null> {
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok || !isJsonResponse(res)) return null;
+    const json = (await res.json()) as { ok?: boolean; settings?: CloudSettingsDocument | null };
+    if (json?.ok !== true) return null;
+    return { settings: json.settings ?? null };
+  } catch {
+    return null;
+  }
+}
+
+export async function postCloudSettings(doc: CloudSettingsDocument): Promise<boolean> {
+  return executeMutationRequest({
+    endpoint: '/api/settings',
+    method: 'POST',
+    body: doc as unknown as Record<string, unknown>,
+  });
 }
 
 export async function postCloudHealth(payload: HealthApiPayload): Promise<boolean> {

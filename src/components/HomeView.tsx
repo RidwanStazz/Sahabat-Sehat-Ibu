@@ -211,11 +211,11 @@ export function HomeView({
               </p>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <div className="mt-4 flex flex-wrap gap-2.5">
               <button
                 type="button"
                 onClick={onOpenFontModal}
-                className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-3 py-2.5 text-sm font-bold text-slate-900 hover:bg-slate-200 transition-colors whitespace-nowrap"
+                className="flex min-h-[52px] flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-3 py-2.5 text-sm font-bold text-slate-900 hover:bg-slate-200 transition-colors"
               >
                 <Type className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
                 <span>A+ Huruf</span>
@@ -223,7 +223,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={onOpenFlutterModal}
-                className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                className="flex min-h-[52px] flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors"
               >
                 <FileCode2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
                 <span>Kode Flutter</span>
@@ -480,7 +480,7 @@ export function HomeView({
               Ketuk bagaimana perasaan badan Ibu saat ini:
             </p>
 
-            <div className="mt-5 grid grid-cols-2 gap-3">
+            <div className="mt-5 grid grid-cols-2 gap-2.5 sm:gap-3">
               {(Object.keys(SYMPTOM_META) as SymptomType[]).map((key) => {
                 const meta = SYMPTOM_META[key];
                 const active = latestSymptom?.symptom === key;
@@ -497,16 +497,16 @@ export function HomeView({
                     type="button"
                     onClick={() => onSelectSymptom(key)}
                     aria-pressed={active}
-                    className={`flex min-h-[72px] items-center justify-center gap-3 rounded-2xl px-4 py-3 text-base font-extrabold transition-colors ${
+                    className={`flex min-h-[78px] min-w-0 flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2.5 rounded-2xl px-2.5 sm:px-4 py-3 text-center text-sm sm:text-base font-extrabold leading-tight transition-colors ${
                       active
                         ? `${activeBg} shadow-sm`
                         : 'bg-[#F7F9FC] text-slate-900 hover:bg-slate-200/70'
                     }`}
                   >
-                    <span className="text-2xl leading-none" aria-hidden="true">
+                    <span className="text-2xl leading-none shrink-0" aria-hidden="true">
                       {meta.emoji}
                     </span>
-                    <span>{meta.label}</span>
+                    <span className="break-words">{meta.label}</span>
                   </button>
                 );
               })}

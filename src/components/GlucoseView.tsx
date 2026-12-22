@@ -126,7 +126,7 @@ export function GlucoseView({
             href={waReportUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex min-h-[56px] items-center justify-center gap-2.5 rounded-2xl bg-[#15803D] px-5 py-3 text-base font-extrabold text-white shadow-sm hover:bg-[#166534] transition-colors whitespace-nowrap"
+            className="flex min-h-[56px] w-full sm:w-auto items-center justify-center gap-2 rounded-2xl bg-[#15803D] px-4 sm:px-5 py-3 text-center text-sm sm:text-base font-extrabold text-white shadow-sm hover:bg-[#166534] transition-colors"
           >
             <MessageCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
             <span>Kirim Laporan ke Anak / Dokter</span>
@@ -140,7 +140,7 @@ export function GlucoseView({
           type="button"
           onClick={() => onChangeSubTab('cek')}
           aria-pressed={subTab === 'cek'}
-          className={`min-h-[48px] rounded-xl px-2.5 sm:px-5 text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap ${
+          className={`min-h-[48px] rounded-xl px-2 py-2 sm:px-5 text-center text-xs sm:text-sm font-extrabold leading-tight transition-colors ${
             subTab === 'cek'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100'
@@ -152,7 +152,7 @@ export function GlucoseView({
           type="button"
           onClick={() => onChangeSubTab('riwayat')}
           aria-pressed={subTab === 'riwayat'}
-          className={`min-h-[48px] rounded-xl px-2.5 sm:px-5 text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap ${
+          className={`min-h-[48px] rounded-xl px-2 py-2 sm:px-5 text-center text-xs sm:text-sm font-extrabold leading-tight transition-colors ${
             subTab === 'riwayat'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100'
@@ -352,13 +352,13 @@ export function GlucoseView({
                         : AlertTriangle;
 
                   return (
-                    <li key={rec.id} className="flex items-center justify-between gap-4 py-4">
-                      <div className="flex items-start gap-3.5 min-w-0">
-                        <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${ev.bgClass} ${ev.textClass}`}>
-                          <RowIcon className="h-6 w-6" aria-hidden="true" />
+                    <li key={rec.id} className="flex items-start justify-between gap-2.5 sm:gap-4 py-4">
+                      <div className="flex items-start gap-2.5 sm:gap-3.5 min-w-0 flex-1">
+                        <div className={`flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl ${ev.bgClass} ${ev.textClass}`}>
+                          <RowIcon className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-baseline gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                             <span className="font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                               {rec.value}
                             </span>
@@ -367,13 +367,13 @@ export function GlucoseView({
                               · {ev.shortLabel}
                             </span>
                           </div>
-                          <p className="mt-0.5 text-sm text-slate-600 tabular-nums">
+                          <p className="mt-0.5 text-sm text-slate-600 tabular-nums break-words">
                             {CATEGORY_LABELS[rec.category]}
                             <span aria-hidden="true"> · </span>
                             {formatDayTimeId(rec.timestamp)}
                           </p>
                           {rec.note && (
-                            <p className="mt-0.5 text-sm text-slate-500">{rec.note}</p>
+                            <p className="mt-0.5 text-sm text-slate-500 break-words">{rec.note}</p>
                           )}
                         </div>
                       </div>
@@ -382,9 +382,9 @@ export function GlucoseView({
                         type="button"
                         onClick={() => onDeleteRecord(rec.id)}
                         aria-label={`Hapus hasil ${rec.value} mg/dL`}
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors"
+                        className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700 transition-colors"
                       >
-                        <Trash2 className="h-5 w-5" aria-hidden="true" />
+                        <Trash2 className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                       </button>
                     </li>
                   );

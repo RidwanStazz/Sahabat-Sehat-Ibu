@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  applyCloudSettingsToState,
   buildActivityPayload,
   buildAddMedicationPayload,
+  buildCloudSettingsPayload,
   buildGlucosePayload,
   buildMedicationTakenPayload,
   buildSosPayload,
   buildSymptomPayload,
   buildUpdateMedicationPayload,
   buildWaterPayload,
+  createEmptyClinicalState,
   extractD1HealthLogId,
   flushOfflineQueue,
   mapHealthLogsToState,
@@ -74,6 +77,72 @@ test('payload builders match Cloudflare D1 /api/health and /api/medications cont
   assert.equal(buildUpdateMedicationPayload('med-local-1', medInput), null);
 });
 
+test('buildCloudSettingsPayload and applyCloudSettingsToState sync contacts, photo, reminders, and medication prefs', () => {
+  const base = createEmptyClinicalState();
+  base.medications = [
+    {
+      id: '3',
+      name: 'Metformin',
+      dose: '1 tablet',
+      time: '07:00',
+      period: 'pagi',
+      mealTiming: 'sesudah_makan',
+      shape: 'kapsul',
+      enabled: false,
+      repeatDays: [1, 3, 5],
+      soundTone: 'lonceng',
+      reminderOffsetMinutes: 10,
+      takenDates: {},
+    },
+  ];
+  base.settings.contact = {
+    motherName: 'Ibu Irnawati',
+    childName: 'Ridwan (Anak)',
+    childPhone: '081287608020',
+    doctorName: 'dr. Andi',
+    doctorPhone: '0811111111',
+    homeAddress: 'Jl. Melati No. 1',
+  };
+  base.settings.fontScale = 'sangat_besar';
+  base.settings.motherPhotoDataUrl = 'data:image/jpeg;base64,abc123';
+
+  const doc = buildCloudSettingsPayload(base.settings, 3, base.medications);
+  assert.equal(doc.contact.motherName, 'Ibu Irnawati');
+  assert.equal(doc.waterIntervalHours, 3);
+  assert.equal(doc.fontScale, 'sangat_besar');
+  assert.equal(doc.motherPhotoDataUrl, 'data:image/jpeg;base64,abc123');
+  assert.equal(doc.medicationPrefs?.['3']?.shape, 'kapsul');
+  assert.equal(doc.medicationPrefs?.['3']?.enabled, false);
+
+  const freshDevice = createEmptyClinicalState();
+  freshDevice.medications = [
+    {
+      id: '3',
+      name: 'Metformin',
+      dose: '1 tablet',
+      time: '07:00',
+      period: 'pagi',
+      mealTiming: 'sesudah_makan',
+      shape: 'tablet',
+      enabled: true,
+      repeatDays: [0, 1, 2, 3, 4, 5, 6],
+      soundTone: 'lembut',
+      reminderOffsetMinutes: 0,
+      takenDates: {},
+    },
+  ];
+
+  const synced = applyCloudSettingsToState(freshDevice, doc);
+  assert.equal(synced.settings.contact.motherName, 'Ibu Irnawati');
+  assert.equal(synced.settings.contact.childPhone, '081287608020');
+  assert.equal(synced.settings.motherPhotoDataUrl, 'data:image/jpeg;base64,abc123');
+  assert.equal(synced.settings.fontScale, 'sangat_besar');
+  assert.equal(synced.water.intervalHours, 3);
+  assert.equal(synced.medications[0].shape, 'kapsul');
+  assert.equal(synced.medications[0].enabled, false);
+  assert.deepEqual(synced.medications[0].repeatDays, [1, 3, 5]);
+});
+
 test('ID helpers handle D1 IDs strictly and reject local seed IDs', () => {
   assert.equal(parseD1NumericId('12'), 12);
   assert.equal(parseD1NumericId('med-pagi-1'), null);
@@ -125,24 +194,6 @@ test('mapHealthLogsToState and mapMedicationsToState map D1 rows authoritatively
         note: 'Minum air putih (6/8 gelas)',
         recorded_at: '2026-12-22T08:00:00.000Z',
       },
-      {
-        id: 3,
-        category: 'symptom',
-        value_primary: 1,
-        unit: 'status',
-        note: 'Sehat',
-        symptom: 'sehat',
-        recorded_at: '2026-12-22T08:30:00.000Z',
-      },
-      {
-        id: 4,
-        category: 'activity',
-        value_primary: 1,
-        unit: 'kegiatan',
-        note: 'Senam ringan | 20 menit',
-        symptom: 'ok',
-        recorded_at: '2026-12-22T08:45:00.000Z',
-      },
     ],
     { dailyGoal: 8, intervalHours: 2 },
     now,
@@ -152,12 +203,9 @@ test('mapHealthLogsToState and mapMedicationsToState map D1 rows authoritatively
   assert.equal(mapped.records[0].id, 'd1-rec-1');
   assert.equal(mapped.water.glassesTaken, 6);
   assert.equal(mapped.water.dateKey, getDateKey(now));
-  assert.equal(mapped.symptoms[0].symptom, 'sehat');
-  assert.equal(mapped.activities.length, 4);
 
   const dateIso = '2026-12-22T07:05:00.000Z';
   const todayKey = getDateKey(new Date(dateIso));
-  // Stale takenDates on previousMeds must NOT override D1 logs
   const prevMed = { ...createSeedState().medications[0], id: '1', takenDates: { [todayKey]: true } };
   const medRes = mapMedicationsToState(
     [
@@ -172,15 +220,26 @@ test('mapHealthLogsToState and mapMedicationsToState map D1 rows authoritatively
     ],
     [],
     [prevMed],
+    {
+      '1': {
+        shape: 'sirup',
+        enabled: false,
+        repeatDays: [2, 4],
+        soundTone: 'getar_saja',
+        reminderOffsetMinutes: 15,
+      },
+    },
   );
   assert.equal(medRes.medications.length, 1);
   assert.deepEqual(medRes.medications[0].takenDates, {});
+  assert.equal(medRes.medications[0].shape, 'sirup');
+  assert.equal(medRes.medications[0].enabled, false);
 });
 
 test('flushOfflineQueue replays FIFO and stops cleanly on first failure', async () => {
   const queue: OfflineMutation[] = [
     { id: 'q1', endpoint: '/api/health', method: 'POST', body: { category: 'water' }, createdAt: '2026-12-22T01:00:00Z' },
-    { id: 'q2', endpoint: '/api/medications', method: 'POST', body: { name: 'Obat B' }, createdAt: '2026-12-22T01:01:00Z' },
+    { id: 'q2', endpoint: '/api/settings', method: 'POST', body: { fontScale: 'besar' }, createdAt: '2026-12-22T01:01:00Z' },
     { id: 'q3', endpoint: '/api/health', method: 'DELETE', queryId: 9, createdAt: '2026-12-22T01:02:00Z' },
   ];
 

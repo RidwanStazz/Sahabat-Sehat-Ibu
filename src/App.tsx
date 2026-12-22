@@ -39,14 +39,17 @@ import { FlutterCodeModal } from './components/FlutterCodeModal';
 import { ActivityLogModal } from './components/ActivityLogModal';
 import { APP_LOGO_URL } from './utils/imageHelper';
 import {
+  applyCloudSettingsToState,
   buildActivityPayload,
   buildAddMedicationPayload,
+  buildCloudSettingsPayload,
   buildGlucosePayload,
   buildMedicationTakenPayload,
   buildSosPayload,
   buildSymptomPayload,
   buildUpdateMedicationPayload,
   buildWaterPayload,
+  CloudSettingsDocument,
   CloudSyncStatus,
   createEmptyClinicalState,
   deleteCloudHealth,
@@ -55,6 +58,7 @@ import {
   extractD1HealthLogId,
   fetchCloudHealth,
   fetchCloudMedications,
+  fetchCloudSettings,
   flushOfflineQueue,
   loadOfflineQueue,
   loadSettingsOnly,
@@ -64,6 +68,7 @@ import {
   parseD1NumericId,
   postCloudHealth,
   postCloudMedication,
+  postCloudSettings,
   putCloudMedication,
   saveOfflineQueue,
 } from './utils/cloudSync';
@@ -107,18 +112,20 @@ export default function App() {
     savePersistedState(state);
   }, [state]);
 
-  // Apply authoritative D1 snapshot (never overwriting D1 results with stale localStorage clinical data)
+  // Apply authoritative D1 snapshot (clinical data + cross-device settings)
   const applyD1Snapshot = useCallback(
     (
       healthRows: Awaited<ReturnType<typeof fetchCloudHealth>>,
       medsResult: Awaited<ReturnType<typeof fetchCloudMedications>>,
+      settingsResult?: Awaited<ReturnType<typeof fetchCloudSettings>>,
     ) => {
+      const cloudDoc: CloudSettingsDocument | null = settingsResult?.settings ?? null;
       setState((prev) => {
         const healthMapped =
           healthRows !== null
             ? mapHealthLogsToState(healthRows, {
                 dailyGoal: prev.water.dailyGoal,
-                intervalHours: prev.water.intervalHours,
+                intervalHours: cloudDoc?.waterIntervalHours ?? prev.water.intervalHours,
               })
             : {
                 records: prev.records,
@@ -129,7 +136,12 @@ export default function App() {
 
         const medsMapped =
           medsResult !== null
-            ? mapMedicationsToState(medsResult.medications, medsResult.logs, prev.medications)
+            ? mapMedicationsToState(
+                medsResult.medications,
+                medsResult.logs,
+                prev.medications,
+                cloudDoc?.medicationPrefs,
+              )
             : {
                 medications: prev.medications,
                 logActivities: [],
@@ -143,7 +155,7 @@ export default function App() {
               )
             : prev.activities;
 
-        return {
+        const baseNext: PersistedHealthState = {
           ...prev,
           records: healthMapped.records,
           symptoms: healthMapped.symptoms,
@@ -151,6 +163,8 @@ export default function App() {
           medications: medsMapped.medications,
           activities: nextActivities,
         };
+
+        return cloudDoc ? applyCloudSettingsToState(baseNext, cloudDoc) : baseNext;
       });
     },
     [],
@@ -158,28 +172,31 @@ export default function App() {
 
   // Refresh authoritative data from Cloudflare D1 (always GET fresh data)
   const refreshFromCloud = useCallback(async (): Promise<boolean> => {
-    const [healthRows, medsResult] = await Promise.all([
+    const [healthRows, medsResult, settingsResult] = await Promise.all([
       fetchCloudHealth(),
       fetchCloudMedications(),
+      fetchCloudSettings(),
     ]);
-    if (healthRows === null && medsResult === null) {
+    if (healthRows === null && medsResult === null && settingsResult === null) {
       return false;
     }
-    applyD1Snapshot(healthRows, medsResult);
+    applyD1Snapshot(healthRows, medsResult, settingsResult);
     return true;
   }, [applyD1Snapshot]);
 
-  // On mount, always fetch latest data from D1; replay queued offline writes if online; fall back to localStorage ONLY on failure
+  // On mount, always fetch latest data & settings from D1; replay queued offline writes if online
   useEffect(() => {
     let active = true;
     (async () => {
-      const [initialHealth, initialMeds] = await Promise.all([
+      const [initialHealth, initialMeds, initialSettings] = await Promise.all([
         fetchCloudHealth(),
         fetchCloudMedications(),
+        fetchCloudSettings(),
       ]);
       if (!active) return;
 
-      const connected = initialHealth !== null || initialMeds !== null;
+      const connected =
+        initialHealth !== null || initialMeds !== null || initialSettings !== null;
       if (!connected) {
         const cached = loadHydratedState();
         setState((prev) => ({
@@ -201,11 +218,11 @@ export default function App() {
         if (flushResult.flushedCount > 0) {
           await refreshFromCloud();
         } else {
-          applyD1Snapshot(initialHealth, initialMeds);
+          applyD1Snapshot(initialHealth, initialMeds, initialSettings);
         }
         setCloudStatus(flushResult.hadError ? 'offline' : 'cloud');
       } else {
-        applyD1Snapshot(initialHealth, initialMeds);
+        applyD1Snapshot(initialHealth, initialMeds, initialSettings);
         setPendingCount(0);
         setCloudStatus('cloud');
       }
@@ -470,7 +487,22 @@ export default function App() {
     void (async () => {
       const ok = await putCloudMedication(payload);
       if (ok) {
-        // Keep local UI-only reminder preferences (shape, days, tone, offset, enabled)
+        const updatedMeds = state.medications.map((m) =>
+          m.id === medId ? { ...med, id: m.id, takenDates: m.takenDates } : m,
+        );
+        const doc = buildCloudSettingsPayload(
+          state.settings,
+          state.water.intervalHours,
+          updatedMeds,
+        );
+        const settingsOk = await postCloudSettings(doc);
+        if (!settingsOk) {
+          queueOffline({
+            endpoint: '/api/settings',
+            method: 'POST',
+            body: doc as unknown as Record<string, unknown>,
+          });
+        }
         setState((prev) => ({
           ...prev,
           medications: prev.medications.map((m) =>
@@ -491,6 +523,9 @@ export default function App() {
   };
 
   const handleToggleMedicationReminder = (medId: string) => {
+    const nextMeds = state.medications.map((m) =>
+      m.id === medId ? { ...m, enabled: !m.enabled } : m,
+    );
     setState((prev) => {
       const target = prev.medications.find((m) => m.id === medId);
       const nextEnabled = target ? !target.enabled : true;
@@ -512,6 +547,16 @@ export default function App() {
             )
           : prev.activities,
       };
+    });
+    const doc = buildCloudSettingsPayload(state.settings, state.water.intervalHours, nextMeds);
+    void postCloudSettings(doc).then((ok) => {
+      if (ok) setCloudStatus('cloud');
+      else
+        queueOffline({
+          endpoint: '/api/settings',
+          method: 'POST',
+          body: doc as unknown as Record<string, unknown>,
+        });
     });
   };
 
@@ -745,32 +790,65 @@ export default function App() {
     })();
   };
 
+  const syncSettingsToCloud = async (
+    nextSettings: PersistedHealthState['settings'],
+    nextWaterIntervalHours: 2 | 3,
+    nextMeds: PersistedHealthState['medications'] = state.medications,
+  ): Promise<boolean> => {
+    const doc = buildCloudSettingsPayload(nextSettings, nextWaterIntervalHours, nextMeds);
+    const ok = await postCloudSettings(doc);
+    if (ok) {
+      setCloudStatus('cloud');
+      return true;
+    }
+    queueOffline({
+      endpoint: '/api/settings',
+      method: 'POST',
+      body: doc as unknown as Record<string, unknown>,
+    });
+    return false;
+  };
+
   const handleChangeFontScale = (level: FontScaleLevel) => {
+    const nextSettings = { ...state.settings, fontScale: level };
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, fontScale: level },
     }));
+    void syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
-  const handleSaveContact = (contact: EmergencyContact) => {
+  const handleSaveContact = async (contact: EmergencyContact): Promise<boolean> => {
+    const nextSettings = { ...state.settings, contact };
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, contact },
     }));
+    return syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
   const handleToggleAlarmSound = () => {
+    const nextSettings = {
+      ...state.settings,
+      alarmSoundEnabled: !state.settings.alarmSoundEnabled,
+    };
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, alarmSoundEnabled: !prev.settings.alarmSoundEnabled },
     }));
+    void syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
   const handleToggleWaterReminder = () => {
+    const nextSettings = {
+      ...state.settings,
+      waterReminderEnabled: !state.settings.waterReminderEnabled,
+    };
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, waterReminderEnabled: !prev.settings.waterReminderEnabled },
     }));
+    void syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
   const handleChangeWaterInterval = (hours: 2 | 3) => {
@@ -778,45 +856,51 @@ export default function App() {
       ...prev,
       water: { ...prev.water, intervalHours: hours },
     }));
+    void syncSettingsToCloud(state.settings, hours);
   };
 
-  const handleChangeMotherPhoto = (dataUrl: string) => {
+  const handleChangeMotherPhoto = async (dataUrl: string): Promise<boolean> => {
+    const nextSettings = { ...state.settings, motherPhotoDataUrl: dataUrl };
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, motherPhotoDataUrl: dataUrl },
     }));
+    return syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
-  const handleResetMotherPhoto = () => {
+  const handleResetMotherPhoto = async (): Promise<boolean> => {
+    const nextSettings = { ...state.settings };
+    delete nextSettings.motherPhotoDataUrl;
     setState((prev) => {
-      const nextSettings = { ...prev.settings };
-      delete nextSettings.motherPhotoDataUrl;
+      const updated = { ...prev.settings };
+      delete updated.motherPhotoDataUrl;
       return {
         ...prev,
-        settings: nextSettings,
+        settings: updated,
       };
     });
+    return syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
   return (
     <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A]">
       {/* Desktop & Mobile Top Navigation Bar (Strict 3-Zone Contract) */}
       <header className="sticky top-0 z-30 h-[56px] lg:h-[68px] border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-2.5 px-3 sm:gap-4 sm:px-4 lg:gap-8 lg:px-6">
-          {/* Zone 1: Brand Logo & Title */}
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-[8px] px-[12px] sm:gap-4 sm:px-4 lg:gap-8 lg:px-6">
+          {/* Zone 1: Brand Logo & Title (pixel-anchored on mobile so Ekstra Besar font scale never pushes SOS off-screen) */}
           <button
             type="button"
             onClick={() => navigateToTab('beranda')}
-            className="flex items-center gap-2 sm:gap-2.5 text-base sm:text-lg font-extrabold tracking-tight text-teal-800 whitespace-nowrap shrink-0"
+            className="flex min-w-0 items-center gap-[8px] text-[15px] leading-none lg:text-[18px] font-extrabold tracking-tight text-teal-800 whitespace-nowrap"
           >
             <img
               src={APP_LOGO_URL}
               alt=""
               width={36}
               height={36}
-              className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl object-cover shadow-sm shrink-0"
+              className="h-[30px] w-[30px] lg:h-[36px] lg:w-[36px] rounded-xl object-cover shadow-sm shrink-0"
             />
-            <span>Sahabat Sehat Ibu</span>
+            <span className="truncate">Sahabat Sehat Ibu</span>
           </button>
 
           {/* Zone 2: Desktop 4 single-line nav links */}
@@ -829,7 +913,7 @@ export default function App() {
                   type="button"
                   onClick={() => navigateToTab(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`py-1.5 text-sm font-bold whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  className={`py-1.5 text-[14px] font-bold whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                     active
                       ? 'border-teal-700 text-teal-800'
                       : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -846,9 +930,9 @@ export default function App() {
             type="button"
             onClick={handleOpenSos}
             aria-label="Buka tombol darurat SOS"
-            className="flex h-[40px] sm:h-[42px] lg:h-[46px] items-center justify-center gap-1 sm:gap-1.5 rounded-xl bg-red-700 px-2.5 sm:px-3.5 lg:px-5 text-xs sm:text-sm font-extrabold text-white shadow-sm hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
+            className="flex h-[38px] lg:h-[46px] items-center justify-center gap-[5px] rounded-xl bg-red-700 px-[10px] lg:px-[20px] text-[12px] lg:text-[14px] font-extrabold text-white shadow-sm hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
           >
-            <AlertTriangle className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" aria-hidden="true" />
+            <AlertTriangle className="h-[14px] w-[14px] lg:h-[16px] lg:w-[16px] shrink-0" aria-hidden="true" />
             <span>SOS Darurat</span>
           </button>
         </div>
@@ -910,6 +994,7 @@ export default function App() {
           <SettingsView
             settings={state.settings}
             waterIntervalHours={state.water.intervalHours}
+            syncStatus={cloudStatus}
             onChangeFontScale={handleChangeFontScale}
             onToggleAlarmSound={handleToggleAlarmSound}
             onToggleWaterReminder={handleToggleWaterReminder}

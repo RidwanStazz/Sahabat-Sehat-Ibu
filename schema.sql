@@ -24,3 +24,9 @@ CREATE TABLE IF NOT EXISTS health_logs (
   symptom TEXT,
   recorded_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

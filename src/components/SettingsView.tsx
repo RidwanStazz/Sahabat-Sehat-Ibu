@@ -1,26 +1,29 @@
-import { ChangeEvent, FormEvent, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import { Bell, Camera, CheckCircle2, Download, Droplets, FileCode2, RotateCcw, Type, Volume2 } from 'lucide-react';
 import { AppSettings, EmergencyContact, FontScaleLevel } from '../types/health';
 import { FONT_SCALE_OPTIONS } from '../utils/healthLogic';
 import { playGentleReminderChime } from '../utils/sound';
 import { APP_LOGO_URL, DEFAULT_IBU_AVATAR_URL, processProfilePhotoFile } from '../utils/imageHelper';
+import { CloudSyncStatus } from '../utils/cloudSync';
 
 interface SettingsViewProps {
   settings: AppSettings;
   waterIntervalHours: 2 | 3;
+  syncStatus: CloudSyncStatus;
   onChangeFontScale: (level: FontScaleLevel) => void;
   onToggleAlarmSound: () => void;
   onToggleWaterReminder: () => void;
   onChangeWaterInterval: (hours: 2 | 3) => void;
-  onSaveContact: (contact: EmergencyContact) => void;
-  onChangeMotherPhoto: (dataUrl: string) => void;
-  onResetMotherPhoto: () => void;
+  onSaveContact: (contact: EmergencyContact) => Promise<boolean>;
+  onChangeMotherPhoto: (dataUrl: string) => Promise<boolean>;
+  onResetMotherPhoto: () => Promise<boolean>;
   onOpenFlutterModal: () => void;
 }
 
 export function SettingsView({
   settings,
   waterIntervalHours,
+  syncStatus,
   onChangeFontScale,
   onToggleAlarmSound,
   onToggleWaterReminder,
@@ -36,10 +39,21 @@ export function SettingsView({
   const [doctorName, setDoctorName] = useState(settings.contact.doctorName);
   const [doctorPhone, setDoctorPhone] = useState(settings.contact.doctorPhone);
   const [homeAddress, setHomeAddress] = useState(settings.contact.homeAddress);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savingContact, setSavingContact] = useState(false);
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Keep form fields aligned when Cloudflare D1 finishes hydrating latest cross-device contact data
+  useEffect(() => {
+    setMotherName(settings.contact.motherName);
+    setChildName(settings.contact.childName);
+    setChildPhone(settings.contact.childPhone);
+    setDoctorName(settings.contact.doctorName);
+    setDoctorPhone(settings.contact.doctorPhone);
+    setHomeAddress(settings.contact.homeAddress);
+  }, [settings.contact]);
 
   const activeAvatarUrl = settings.motherPhotoDataUrl || DEFAULT_IBU_AVATAR_URL;
   const hasCustomPhoto = Boolean(settings.motherPhotoDataUrl);
@@ -51,35 +65,52 @@ export function SettingsView({
     try {
       setPhotoError(null);
       const dataUrl = await processProfilePhotoFile(file);
-      onChangeMotherPhoto(dataUrl);
-      setPhotoNotice('Foto profil Ibu berhasil diperbarui dan tersimpan offline.');
-      window.setTimeout(() => setPhotoNotice(null), 2800);
+      const savedCloud = await onChangeMotherPhoto(dataUrl);
+      setPhotoNotice(
+        savedCloud
+          ? 'Foto profil Ibu berhasil diperbarui dan tersimpan di Cloud (D1).'
+          : 'Foto profil disimpan di cache lokal (menunggu sinkron Cloud D1).',
+      );
+      window.setTimeout(() => setPhotoNotice(null), 3200);
     } catch (err) {
       setPhotoError(err instanceof Error ? err.message : 'Gagal mengganti foto.');
     }
   };
 
-  const handleResetPhoto = () => {
+  const handleResetPhoto = async () => {
     setPhotoError(null);
-    onResetMotherPhoto();
-    setPhotoNotice('Foto profil dikembalikan ke foto awal.');
-    window.setTimeout(() => setPhotoNotice(null), 2800);
+    const savedCloud = await onResetMotherPhoto();
+    setPhotoNotice(
+      savedCloud
+        ? 'Foto profil dikembalikan ke foto awal di Cloud (D1).'
+        : 'Foto profil dikembalikan di cache lokal (menunggu sinkron Cloud D1).',
+    );
+    window.setTimeout(() => setPhotoNotice(null), 3200);
   };
 
   const activeIdx = FONT_SCALE_OPTIONS.findIndex((o) => o.level === settings.fontScale);
 
-  const handleSaveContacts = (e: FormEvent) => {
+  const handleSaveContacts = async (e: FormEvent) => {
     e.preventDefault();
-    onSaveContact({
-      motherName: motherName.trim() || 'Ibu',
-      childName: childName.trim() || 'Anak',
-      childPhone: childPhone.trim(),
-      doctorName: doctorName.trim(),
-      doctorPhone: doctorPhone.trim(),
-      homeAddress: homeAddress.trim(),
-    });
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 2500);
+    setSavingContact(true);
+    try {
+      const savedCloud = await onSaveContact({
+        motherName: motherName.trim() || 'Ibu',
+        childName: childName.trim() || 'Anak',
+        childPhone: childPhone.trim(),
+        doctorName: doctorName.trim(),
+        doctorPhone: doctorPhone.trim(),
+        homeAddress: homeAddress.trim(),
+      });
+      setSavedNotice(
+        savedCloud
+          ? 'Kontak darurat berhasil disimpan ke Cloud (D1).'
+          : 'Kontak darurat disimpan di cache lokal (menunggu sinkron Cloud D1).',
+      );
+      window.setTimeout(() => setSavedNotice(null), 3200);
+    } finally {
+      setSavingContact(false);
+    }
   };
 
   return (
@@ -99,7 +130,7 @@ export function SettingsView({
         <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-2">
           {/* Mother Photo Card */}
           <div className="flex flex-col justify-between rounded-2xl bg-[#F7F9FC] p-5">
-            <div className="flex items-center gap-4">
+            <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:items-center sm:gap-4 sm:text-left">
               <img
                 src={activeAvatarUrl}
                 alt={`Foto profil ${settings.contact.motherName}`}
@@ -113,7 +144,9 @@ export function SettingsView({
                   {hasCustomPhoto ? 'Menggunakan foto pilihan sendiri' : 'Menggunakan foto bawaan'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Otomatis dipotong persegi & tersimpan offline di perangkat ini.
+                  {syncStatus === 'cloud'
+                    ? 'Otomatis dipotong persegi & tersinkron ke Cloud (D1).'
+                    : 'Otomatis dipotong persegi & tersimpan di cache lokal.'}
                 </p>
               </div>
             </div>
@@ -162,7 +195,7 @@ export function SettingsView({
 
           {/* App Logo Card */}
           <div className="flex flex-col justify-between rounded-2xl bg-[#F7F9FC] p-5">
-            <div className="flex items-center gap-4">
+            <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:items-center sm:gap-4 sm:text-left">
               <img
                 src={APP_LOGO_URL}
                 alt="Logo resmi aplikasi Sahabat Sehat Ibu"
@@ -173,8 +206,8 @@ export function SettingsView({
                 <p className="mt-0.5 text-sm text-slate-600">
                   Siap dipakai sebagai ikon APK Android
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Simpan logo ini lalu pasang dengan <code className="font-mono">flutter_launcher_icons</code>.
+                <p className="mt-1 text-xs text-slate-500 break-words">
+                  Simpan logo ini lalu pasang dengan <code className="font-mono break-all">flutter_launcher_icons</code>.
                 </p>
               </div>
             </div>
@@ -269,10 +302,10 @@ export function SettingsView({
               Suara & Pengingat Harian
             </h2>
 
-            <div className="flex items-center justify-between gap-4 rounded-2xl bg-[#F7F9FC] p-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <Bell className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
-                <div>
+            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl bg-[#F7F9FC] p-4">
+              <div className="flex items-start gap-3 min-w-0">
+                <Bell className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+                <div className="min-w-0">
                   <p className="text-base font-bold text-slate-900">Suara Alarm Lembut</p>
                   <p className="text-xs text-slate-600">Tidak mengejutkan saat waktunya minum obat</p>
                 </div>
@@ -281,7 +314,7 @@ export function SettingsView({
                 type="button"
                 onClick={onToggleAlarmSound}
                 aria-pressed={settings.alarmSoundEnabled}
-                className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
+                className={`min-h-[46px] w-full sm:w-auto shrink-0 rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
                   settings.alarmSoundEnabled
                     ? 'bg-teal-700 text-white'
                     : 'bg-slate-200 text-slate-700'
@@ -291,10 +324,10 @@ export function SettingsView({
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-4 rounded-2xl bg-[#F7F9FC] p-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <Droplets className="h-5 w-5 shrink-0 text-teal-700" aria-hidden="true" />
-                <div>
+            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl bg-[#F7F9FC] p-4">
+              <div className="flex items-start gap-3 min-w-0">
+                <Droplets className="mt-0.5 h-5 w-5 shrink-0 text-teal-700" aria-hidden="true" />
+                <div className="min-w-0">
                   <p className="text-base font-bold text-slate-900">Pengingat Minum Air Putih</p>
                   <p className="text-xs text-slate-600">Jeda setiap {waterIntervalHours} jam sekali</p>
                 </div>
@@ -303,7 +336,7 @@ export function SettingsView({
                 type="button"
                 onClick={onToggleWaterReminder}
                 aria-pressed={settings.waterReminderEnabled}
-                className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
+                className={`min-h-[46px] w-full sm:w-auto shrink-0 rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
                   settings.waterReminderEnabled
                     ? 'bg-teal-700 text-white'
                     : 'bg-slate-200 text-slate-700'
@@ -466,15 +499,16 @@ export function SettingsView({
           <div className="flex flex-wrap items-center gap-4 md:col-span-2 pt-2">
             <button
               type="submit"
-              className="flex min-h-[56px] items-center justify-center rounded-2xl bg-teal-700 px-8 py-3 text-base font-extrabold text-white hover:bg-teal-800 transition-colors"
+              disabled={savingContact}
+              className="flex min-h-[56px] w-full sm:w-auto items-center justify-center rounded-2xl bg-teal-700 px-8 py-3 text-base font-extrabold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors"
             >
-              Simpan Kontak Darurat
+              {savingContact ? 'Menyimpan...' : 'Simpan Kontak Darurat'}
             </button>
 
             {savedNotice && (
               <p role="status" className="flex items-center gap-2 text-sm font-bold text-emerald-800">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                <span>Kontak darurat berhasil disimpan secara lokal.</span>
+                <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>{savedNotice}</span>
               </p>
             )}
           </div>
