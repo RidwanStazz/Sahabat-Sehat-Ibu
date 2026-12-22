@@ -1,0 +1,6 @@
+{
+  "name": "Sahabat Gula Ibu",
+  "description": "Aplikasi pemantau gula darah dan pengingat obat ramah lansia dengan ukuran huruf dinamis, tombol darurat SOS, serta paket kode Flutter lengkap siap build APK.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

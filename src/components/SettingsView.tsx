@@ -1,0 +1,485 @@
+import { ChangeEvent, FormEvent, useRef, useState } from 'react';
+import { Bell, Camera, CheckCircle2, Download, Droplets, FileCode2, RotateCcw, Type, Volume2 } from 'lucide-react';
+import { AppSettings, EmergencyContact, FontScaleLevel } from '../types/health';
+import { FONT_SCALE_OPTIONS } from '../utils/healthLogic';
+import { playGentleReminderChime } from '../utils/sound';
+import { APP_LOGO_URL, DEFAULT_IBU_AVATAR_URL, processProfilePhotoFile } from '../utils/imageHelper';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  waterIntervalHours: 2 | 3;
+  onChangeFontScale: (level: FontScaleLevel) => void;
+  onToggleAlarmSound: () => void;
+  onToggleWaterReminder: () => void;
+  onChangeWaterInterval: (hours: 2 | 3) => void;
+  onSaveContact: (contact: EmergencyContact) => void;
+  onChangeMotherPhoto: (dataUrl: string) => void;
+  onResetMotherPhoto: () => void;
+  onOpenFlutterModal: () => void;
+}
+
+export function SettingsView({
+  settings,
+  waterIntervalHours,
+  onChangeFontScale,
+  onToggleAlarmSound,
+  onToggleWaterReminder,
+  onChangeWaterInterval,
+  onSaveContact,
+  onChangeMotherPhoto,
+  onResetMotherPhoto,
+  onOpenFlutterModal,
+}: SettingsViewProps) {
+  const [motherName, setMotherName] = useState(settings.contact.motherName);
+  const [childName, setChildName] = useState(settings.contact.childName);
+  const [childPhone, setChildPhone] = useState(settings.contact.childPhone);
+  const [doctorName, setDoctorName] = useState(settings.contact.doctorName);
+  const [doctorPhone, setDoctorPhone] = useState(settings.contact.doctorPhone);
+  const [homeAddress, setHomeAddress] = useState(settings.contact.homeAddress);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeAvatarUrl = settings.motherPhotoDataUrl || DEFAULT_IBU_AVATAR_URL;
+  const hasCustomPhoto = Boolean(settings.motherPhotoDataUrl);
+
+  const handlePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setPhotoError(null);
+      const dataUrl = await processProfilePhotoFile(file);
+      onChangeMotherPhoto(dataUrl);
+      setPhotoNotice('Foto profil Ibu berhasil diperbarui dan tersimpan offline.');
+      window.setTimeout(() => setPhotoNotice(null), 2800);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Gagal mengganti foto.');
+    }
+  };
+
+  const handleResetPhoto = () => {
+    setPhotoError(null);
+    onResetMotherPhoto();
+    setPhotoNotice('Foto profil dikembalikan ke foto awal.');
+    window.setTimeout(() => setPhotoNotice(null), 2800);
+  };
+
+  const activeIdx = FONT_SCALE_OPTIONS.findIndex((o) => o.level === settings.fontScale);
+
+  const handleSaveContacts = (e: FormEvent) => {
+    e.preventDefault();
+    onSaveContact({
+      motherName: motherName.trim() || 'Ibu',
+      childName: childName.trim() || 'Anak',
+      childPhone: childPhone.trim(),
+      doctorName: doctorName.trim(),
+      doctorPhone: doctorPhone.trim(),
+      homeAddress: homeAddress.trim(),
+    });
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 2500);
+  };
+
+  return (
+    <div className="space-y-6 pb-8">
+      <div>
+        <h1 className="text-2xl font-extrabold text-slate-900">Pengaturan</h1>
+        <p className="mt-1 text-base text-slate-600">
+          Sesuaikan foto profil Ibu, logo aplikasi, ukuran huruf, pengingat harian, kontak darurat SOS, dan unduh kode Flutter APK.
+        </p>
+      </div>
+
+      {/* Logo & Mother Photo Management */}
+      <section aria-labelledby="profil-logo-heading" className="soft-card p-6">
+        <h2 id="profil-logo-heading" className="text-lg font-extrabold text-slate-900">
+          Foto Profil Ibu & Logo Aplikasi
+        </h2>
+        <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-2">
+          {/* Mother Photo Card */}
+          <div className="flex flex-col justify-between rounded-2xl bg-[#F7F9FC] p-5">
+            <div className="flex items-center gap-4">
+              <img
+                src={activeAvatarUrl}
+                alt={`Foto profil ${settings.contact.motherName}`}
+                className="h-20 w-20 shrink-0 rounded-2xl border-2 border-white object-cover shadow-md"
+              />
+              <div className="min-w-0">
+                <p className="text-base font-extrabold text-slate-900">
+                  {settings.contact.motherName || 'Ibu'}
+                </p>
+                <p className="mt-0.5 text-sm text-slate-600">
+                  {hasCustomPhoto ? 'Menggunakan foto pilihan sendiri' : 'Menggunakan foto bawaan'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Otomatis dipotong persegi & tersimpan offline di perangkat ini.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-teal-700 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-teal-800 transition-colors whitespace-nowrap"
+              >
+                <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Ganti Foto Ibu</span>
+              </button>
+              {hasCustomPhoto && (
+                <button
+                  type="button"
+                  onClick={handleResetPhoto}
+                  className="flex min-h-[50px] items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Foto Awal</span>
+                </button>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoChange}
+                className="sr-only"
+                aria-label="Pilih foto profil Ibu dari galeri atau kamera"
+              />
+            </div>
+
+            {photoNotice && (
+              <p role="status" className="mt-3 flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{photoNotice}</span>
+              </p>
+            )}
+            {photoError && (
+              <p role="alert" className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
+                {photoError}
+              </p>
+            )}
+          </div>
+
+          {/* App Logo Card */}
+          <div className="flex flex-col justify-between rounded-2xl bg-[#F7F9FC] p-5">
+            <div className="flex items-center gap-4">
+              <img
+                src={APP_LOGO_URL}
+                alt="Logo resmi aplikasi Sahabat Sehat Ibu"
+                className="h-20 w-20 shrink-0 rounded-2xl object-cover shadow-md"
+              />
+              <div className="min-w-0">
+                <p className="text-base font-extrabold text-slate-900">Logo Sahabat Sehat Ibu</p>
+                <p className="mt-0.5 text-sm text-slate-600">
+                  Siap dipakai sebagai ikon APK Android
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Simpan logo ini lalu pasang dengan <code className="font-mono">flutter_launcher_icons</code>.
+                </p>
+              </div>
+            </div>
+
+            <a
+              href={APP_LOGO_URL}
+              download="sahabat-sehat-ibu-logo.jpg"
+              className="mt-4 flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-extrabold text-slate-900 hover:bg-slate-50 transition-colors"
+            >
+              <Download className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+              <span>Unduh Logo Aplikasi</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        {/* Dynamic Font Scaling */}
+        <section aria-labelledby="tampilan-heading" className="soft-card p-6 lg:col-span-6 space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-800">
+              <Type className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="tampilan-heading" className="text-lg font-extrabold text-slate-900">
+                Pengaturan Tampilan (Ukuran Huruf)
+              </h2>
+              <p className="text-sm text-slate-600">
+                Perubahan langsung berlaku di semua halaman dan tersimpan otomatis.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#F7F9FC] p-5">
+            <p className="text-xs font-bold text-slate-500">Pratinjau Teks Langsung</p>
+            <p className="mt-2 font-extrabold leading-snug text-slate-900">
+              Alhamdulillah gula darah Ibu bagus hari ini!
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              Metformin 500 mg · 07:00 · 1 tablet sesudah makan.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="settings-font-slider" className="block text-sm font-bold text-slate-800">
+              Geser Ukuran Teks: {FONT_SCALE_OPTIONS[activeIdx]?.label} ({Math.round((FONT_SCALE_OPTIONS[activeIdx]?.scale ?? 1) * 100)}%)
+            </label>
+            <input
+              id="settings-font-slider"
+              type="range"
+              min={0}
+              max={FONT_SCALE_OPTIONS.length - 1}
+              step={1}
+              value={Math.max(0, activeIdx)}
+              onChange={(e) => {
+                const picked = FONT_SCALE_OPTIONS[Number(e.target.value)];
+                if (picked) onChangeFontScale(picked.level);
+              }}
+              className="mt-3 h-3 w-full cursor-pointer appearance-none rounded-full bg-teal-100 accent-teal-700"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {FONT_SCALE_OPTIONS.map((opt) => {
+              const active = opt.level === settings.fontScale;
+              return (
+                <button
+                  key={opt.level}
+                  type="button"
+                  onClick={() => onChangeFontScale(opt.level)}
+                  aria-pressed={active}
+                  className={`flex min-h-[64px] flex-col items-start justify-center rounded-2xl px-4 py-3 text-left transition-colors ${
+                    active
+                      ? 'bg-teal-700 text-white shadow-sm'
+                      : 'bg-[#F7F9FC] text-slate-900 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <span className="text-base font-extrabold">{opt.label}</span>
+                  <span className={`text-xs ${active ? 'text-teal-100' : 'text-slate-600'}`}>
+                    {opt.description}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Reminders + Flutter APK Export */}
+        <div className="space-y-6 lg:col-span-6">
+          <section aria-labelledby="pengingat-heading" className="soft-card p-6 space-y-4">
+            <h2 id="pengingat-heading" className="text-lg font-extrabold text-slate-900">
+              Suara & Pengingat Harian
+            </h2>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl bg-[#F7F9FC] p-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <Bell className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+                <div>
+                  <p className="text-base font-bold text-slate-900">Suara Alarm Lembut</p>
+                  <p className="text-xs text-slate-600">Tidak mengejutkan saat waktunya minum obat</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleAlarmSound}
+                aria-pressed={settings.alarmSoundEnabled}
+                className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
+                  settings.alarmSoundEnabled
+                    ? 'bg-teal-700 text-white'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {settings.alarmSoundEnabled ? 'Aktif' : 'Nonaktif'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl bg-[#F7F9FC] p-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <Droplets className="h-5 w-5 shrink-0 text-teal-700" aria-hidden="true" />
+                <div>
+                  <p className="text-base font-bold text-slate-900">Pengingat Minum Air Putih</p>
+                  <p className="text-xs text-slate-600">Jeda setiap {waterIntervalHours} jam sekali</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleWaterReminder}
+                aria-pressed={settings.waterReminderEnabled}
+                className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors whitespace-nowrap ${
+                  settings.waterReminderEnabled
+                    ? 'bg-teal-700 text-white'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {settings.waterReminderEnabled ? 'Aktif' : 'Nonaktif'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onChangeWaterInterval(2)}
+                  aria-pressed={waterIntervalHours === 2}
+                  className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors ${
+                    waterIntervalHours === 2
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
+                  }`}
+                >
+                  Setiap 2 Jam
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeWaterInterval(3)}
+                  aria-pressed={waterIntervalHours === 3}
+                  className={`min-h-[46px] rounded-xl px-4 text-sm font-bold transition-colors ${
+                    waterIntervalHours === 3
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
+                  }`}
+                >
+                  Setiap 3 Jam
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => playGentleReminderChime()}
+                className="flex min-h-[46px] items-center gap-2 rounded-xl bg-amber-50 px-4 text-sm font-bold text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap"
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                <span>Tes Bunyi</span>
+              </button>
+            </div>
+          </section>
+
+          <section aria-labelledby="flutter-export-heading" className="soft-card p-6 bg-teal-50/60">
+            <div className="flex items-start gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-white">
+                <FileCode2 className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 id="flutter-export-heading" className="text-lg font-extrabold text-slate-900">
+                  Kode Flutter & Panduan Build APK
+                </h2>
+                <p className="mt-1 text-sm leading-relaxed text-slate-700">
+                  Salin atau unduh struktur folder lengkap, <code className="font-mono text-xs">pubspec.yaml</code>, <code className="font-mono text-xs">main.dart</code>, seluruh halaman, serta panduan langkah demi langkah membuat file <strong>.apk</strong> Android.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenFlutterModal}
+              className="mt-5 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 py-3 text-base font-extrabold text-white hover:bg-teal-800 transition-colors"
+            >
+              <FileCode2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>Buka Kode Lengkap & Panduan APK</span>
+            </button>
+          </section>
+        </div>
+      </div>
+
+      {/* Emergency Contact Form */}
+      <section aria-labelledby="kontak-darurat-heading" className="soft-card p-6">
+        <h2 id="kontak-darurat-heading" className="text-lg font-extrabold text-slate-900">
+          Kontak Keluarga & Dokter (Untuk SOS dan Laporan WhatsApp)
+        </h2>
+        <form onSubmit={handleSaveContacts} className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="contact-mother" className="block text-sm font-bold text-slate-800">
+              Nama Ibu
+            </label>
+            <input
+              id="contact-mother"
+              type="text"
+              value={motherName}
+              onChange={(e) => setMotherName(e.target.value)}
+              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="contact-child-name" className="block text-sm font-bold text-slate-800">
+              Nama Anak / Keluarga
+            </label>
+            <input
+              id="contact-child-name"
+              type="text"
+              value={childName}
+              onChange={(e) => setChildName(e.target.value)}
+              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="contact-child-phone" className="block text-sm font-bold text-slate-800">
+              Nomor WhatsApp / Telepon Anak
+            </label>
+            <input
+              id="contact-child-phone"
+              type="tel"
+              value={childPhone}
+              onChange={(e) => setChildPhone(e.target.value)}
+              placeholder="081234567890"
+              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="contact-doctor-name" className="block text-sm font-bold text-slate-800">
+              Nama Dokter (Opsional)
+            </label>
+            <input
+              id="contact-doctor-name"
+              type="text"
+              value={doctorName}
+              onChange={(e) => setDoctorName(e.target.value)}
+              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="contact-doctor-phone" className="block text-sm font-bold text-slate-800">
+              Nomor Telepon Dokter (Opsional)
+            </label>
+            <input
+              id="contact-doctor-phone"
+              type="tel"
+              value={doctorPhone}
+              onChange={(e) => setDoctorPhone(e.target.value)}
+              placeholder="081298765432"
+              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="contact-address" className="block text-sm font-bold text-slate-800">
+              Alamat Rumah (Dikirim Saat SOS)
+            </label>
+            <input
+              id="contact-address"
+              type="text"
+              value={homeAddress}
+              onChange={(e) => setHomeAddress(e.target.value)}
+              className="mt-1.5 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-white px-4 text-base text-slate-900"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 md:col-span-2 pt-2">
+            <button
+              type="submit"
+              className="flex min-h-[56px] items-center justify-center rounded-2xl bg-teal-700 px-8 py-3 text-base font-extrabold text-white hover:bg-teal-800 transition-colors"
+            >
+              Simpan Kontak Darurat
+            </button>
+
+            {savedNotice && (
+              <p role="status" className="flex items-center gap-2 text-sm font-bold text-emerald-800">
+                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                <span>Kontak darurat berhasil disimpan secara lokal.</span>
+              </p>
+            )}
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
