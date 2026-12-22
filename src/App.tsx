@@ -957,8 +957,8 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A]">
       {/* Desktop & Mobile Top Navigation Bar (Strict 3-Zone Contract) */}
-      <header className="sticky top-0 z-30 h-[56px] lg:h-[68px] border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-[8px] px-[12px] sm:gap-4 sm:px-4 lg:gap-8 lg:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] backdrop-blur-md">
+        <div className="mx-auto flex h-[56px] lg:h-[68px] max-w-6xl items-center justify-between gap-[8px] px-[12px] sm:gap-4 sm:px-4 lg:gap-8 lg:px-6">
           {/* Zone 1: Brand Logo & Title (pixel-anchored on mobile so Ekstra Besar font scale never pushes SOS off-screen) */}
           <button
             type="button"
@@ -1082,7 +1082,7 @@ export default function App() {
       </main>
 
       {/* Footer with honest Cloud D1 sync status (visible on desktop & mobile above bottom nav) */}
-      <footer className="border-t border-slate-200/70 bg-white pb-[64px] lg:pb-0">
+      <footer className="border-t border-slate-200/70 bg-white pb-[calc(64px+env(safe-area-inset-bottom,0px))] lg:pb-0">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-xs text-slate-600 lg:px-6 lg:py-5">
           <p>
             Sahabat Sehat Ibu ·{' '}
@@ -1107,9 +1107,9 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar (max 4 tabs, compact <= 64px) */}
       <nav
         aria-label="Navigasi bawah"
-        className="fixed bottom-0 left-0 right-0 z-40 h-[64px] border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] backdrop-blur-md lg:hidden"
       >
-        <div className="grid h-full grid-cols-4 items-center">
+        <div className="grid h-[64px] grid-cols-4 items-center">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

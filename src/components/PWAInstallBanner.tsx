@@ -241,7 +241,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-[76px] left-4 right-4 z-50 flex items-center justify-center gap-2 rounded-2xl bg-amber-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg sm:left-auto sm:right-6 sm:bottom-6 sm:w-auto"
+      className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-4 right-4 z-50 flex items-center justify-center gap-2 rounded-2xl bg-amber-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg sm:left-auto sm:right-6 sm:bottom-6 sm:w-auto"
     >
       <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
       <span>Mode Offline — Data tersimpan di perangkat</span>
