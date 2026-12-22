@@ -10,6 +10,7 @@
   --color-amber: #B45309;
   --color-danger: #B91C1C;
   --theme-focus: #0D9488;
+  --color-status-bar: #0F766E;
 }
 
 /* Theme 1: Hijau Zamrud (Default) */
@@ -25,6 +26,7 @@
   --color-teal-900: #134E4A;
   --color-teal-950: #042F2E;
   --theme-focus: #0D9488;
+  --color-status-bar: #0F766E;
 }
 
 /* Theme 2: Biru Laut */
@@ -40,6 +42,7 @@
   --color-teal-900: #1E3A8A;
   --color-teal-950: #172554;
   --theme-focus: #2563EB;
+  --color-status-bar: #1D4ED8;
 }
 
 /* Theme 3: Ungu Lavender */
@@ -55,6 +58,7 @@
   --color-teal-900: #4C1D95;
   --color-teal-950: #2E1065;
   --theme-focus: #7C3AED;
+  --color-status-bar: #6D28D9;
 }
 
 /* Theme 4: Koral Hangat */
@@ -70,6 +74,7 @@
   --color-teal-900: #881337;
   --color-teal-950: #4C0519;
   --theme-focus: #E11D48;
+  --color-status-bar: #BE123C;
 }
 
 /* Theme 5: Hijau Sage */
@@ -85,6 +90,7 @@
   --color-teal-900: #1A2E05;
   --color-teal-950: #102003;
   --theme-focus: #4D7C0F;
+  --color-status-bar: #3F6212;
 }
 
 /* Theme 6: Mode Malam (Gelap Lembut Ramah Mata) */
@@ -101,6 +107,7 @@
   --color-teal-900: #99F6E4;
   --color-teal-950: #CCFBF1;
   --theme-focus: #2DD4BF;
+  --color-status-bar: #0F172A;
 }
 
 @layer base {
@@ -154,7 +161,15 @@
   box-shadow: 0 2px 14px rgba(2, 6, 23, 0.45), inset 0 0 0 1px rgba(148, 163, 184, 0.14);
 }
 
-[data-theme="malam"] header,
+.status-bar-strip {
+  background-color: var(--color-status-bar, #0F766E);
+}
+
+[data-theme="malam"] header {
+  background-color: #0F172A;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
 [data-theme="malam"] footer,
 [data-theme="malam"] nav[aria-label="Navigasi bawah"] {
   background-color: rgba(15, 23, 42, 0.96);

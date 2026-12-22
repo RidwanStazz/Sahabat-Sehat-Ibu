@@ -956,8 +956,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A]">
+      {/* Solid top strip covering Android status bar (safe-area-inset-top) */}
+      <div
+        aria-hidden="true"
+        data-testid="status-bar-strip"
+        className="status-bar-strip fixed top-0 left-0 right-0 z-50 h-[env(safe-area-inset-top,0px)] pointer-events-none"
+      />
+
       {/* Desktop & Mobile Top Navigation Bar (Strict 3-Zone Contract) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="mx-auto flex h-[56px] lg:h-[68px] max-w-6xl items-center justify-between gap-[8px] px-[12px] sm:gap-4 sm:px-4 lg:gap-8 lg:px-6">
           {/* Zone 1: Brand Logo & Title (pixel-anchored on mobile so Ekstra Besar font scale never pushes SOS off-screen) */}
           <button
