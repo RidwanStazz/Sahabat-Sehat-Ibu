@@ -1,6 +1,7 @@
 import {
   ActivityLogEntry,
   ActivitySeverity,
+  AppSettings,
   GlucoseCategory,
   GlucoseRecord,
   Medication,
@@ -8,19 +9,33 @@ import {
   PersistedHealthState,
   SymptomLog,
   SymptomType,
+  WaterState,
 } from '../types/health';
 import {
   ALL_DAYS,
   CATEGORY_LABELS,
+  createSeedState,
   evaluateGlucose,
   getDateKey,
   inferPeriodFromTime,
   MEAL_TIMING_LABELS,
+  STORAGE_KEY,
   SYMPTOM_META,
 } from './healthLogic';
 import { appendActivity } from './activityLogic';
 
 export type CloudSyncStatus = 'syncing' | 'cloud' | 'offline';
+
+export const OFFLINE_QUEUE_KEY = 'sahabat_sehat_ibu_offline_queue_v1';
+
+export interface OfflineMutation {
+  id: string;
+  endpoint: '/api/health' | '/api/medications';
+  method: 'POST' | 'PUT' | 'DELETE';
+  body?: Record<string, unknown>;
+  queryId?: number;
+  createdAt: string;
+}
 
 export interface D1HealthLogRow {
   id: number;
@@ -77,6 +92,13 @@ export function parseD1NumericId(id: string): number | null {
   return Number.isSafeInteger(num) && num > 0 ? num : null;
 }
 
+export function extractD1HealthLogId(id: string): number | null {
+  const match = /^(?:d1-rec-|d1-sym-|d1-health-)(\d+)$/.exec(id.trim());
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
 function normalizeGlucoseCategory(raw: string): GlucoseCategory | null {
   const key = raw.trim().toLowerCase();
   if (key === 'gula_puasa' || key === 'puasa') return 'puasa';
@@ -113,6 +135,46 @@ function splitActivityNote(note?: string | null): { title: string; detail?: stri
   return {
     title: clean.slice(0, sepIdx).trim() || 'Aktivitas kesehatan tercatat',
     detail: clean.slice(sepIdx + 3).trim() || undefined,
+  };
+}
+
+/** Load only UI settings (font scale, reminders, contacts, photo) without injecting fake clinical seed records. */
+export function loadSettingsOnly(): AppSettings {
+  const defaultSettings = createSeedState().settings;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaultSettings;
+    const parsed = JSON.parse(raw) as Partial<PersistedHealthState>;
+    if (!parsed.settings) return defaultSettings;
+    return {
+      ...defaultSettings,
+      ...parsed.settings,
+      contact: {
+        ...defaultSettings.contact,
+        ...(parsed.settings.contact ?? {}),
+      },
+    };
+  } catch {
+    return defaultSettings;
+  }
+}
+
+export function createEmptyClinicalState(
+  settings: AppSettings = createSeedState().settings,
+  now: Date = new Date(),
+): PersistedHealthState {
+  return {
+    records: [],
+    medications: [],
+    symptoms: [],
+    activities: [],
+    water: {
+      dateKey: getDateKey(now),
+      glassesTaken: 0,
+      dailyGoal: 8,
+      intervalHours: 2,
+    },
+    settings,
   };
 }
 
@@ -193,6 +255,22 @@ export function buildAddMedicationPayload(med: Omit<Medication, 'id' | 'takenDat
   };
 }
 
+export function buildUpdateMedicationPayload(
+  medId: string,
+  med: Omit<Medication, 'id' | 'takenDates'>,
+): Record<string, unknown> | null {
+  const numericId = parseD1NumericId(medId);
+  if (numericId === null) return null;
+  return {
+    id: numericId,
+    name: med.name.trim(),
+    dosage: med.dose.trim() || '1 tablet',
+    schedule_time: med.time.trim() || '08:00',
+    meal_note: MEAL_TIMING_LABELS[med.mealTiming] || '',
+    active: 1,
+  };
+}
+
 export function buildMedicationTakenPayload(medId: string, taken: boolean) {
   const numericId = parseD1NumericId(medId);
   if (numericId === null) return null;
@@ -203,17 +281,30 @@ export function buildMedicationTakenPayload(medId: string, taken: boolean) {
   };
 }
 
+/**
+ * Strictly maps D1 health_logs into clinical state without mixing in stale localStorage records.
+ * When D1 is empty ([]), returns empty arrays and 0 water glasses for today.
+ */
 export function mapHealthLogsToState(
   rows: D1HealthLogRow[],
-  fallback: PersistedHealthState,
+  currentWater: Pick<WaterState, 'dailyGoal' | 'intervalHours'>,
   now: Date = new Date(),
 ): Pick<PersistedHealthState, 'records' | 'symptoms' | 'water' | 'activities'> {
+  const todayKey = getDateKey(now);
+  const dailyGoal = Math.max(1, currentWater.dailyGoal || 8);
+  const baseWater: WaterState = {
+    dateKey: todayKey,
+    glassesTaken: 0,
+    dailyGoal,
+    intervalHours: currentWater.intervalHours || 2,
+  };
+
   if (!Array.isArray(rows) || rows.length === 0) {
     return {
-      records: fallback.records,
-      symptoms: fallback.symptoms,
-      water: fallback.water,
-      activities: fallback.activities,
+      records: [],
+      symptoms: [],
+      water: baseWater,
+      activities: [],
     };
   }
 
@@ -221,7 +312,6 @@ export function mapHealthLogsToState(
     (a, b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime(),
   );
 
-  const todayKey = getDateKey(now);
   const glucoseRecords: GlucoseRecord[] = [];
   const symptomLogs: SymptomLog[] = [];
   const activities: ActivityLogEntry[] = [];
@@ -263,12 +353,14 @@ export function mapHealthLogsToState(
         latestWaterToday = row;
       }
       const glasses = Math.max(0, Math.round(Number(row.value_primary) || 0));
-      const goal = Math.max(1, Math.round(Number(row.value_secondary) || fallback.water.dailyGoal));
+      const goal = Math.max(1, Math.round(Number(row.value_secondary) || dailyGoal));
       activities.push({
         id: `d1-health-${row.id}`,
         type: 'air',
         title: `Minum air putih (${glasses}/${goal} gelas)`,
-        detail: row.note?.trim() || (glasses >= goal ? 'Target harian tercapai!' : 'Tetap terhidrasi ya Bu'),
+        detail:
+          row.note?.trim() ||
+          (glasses >= goal ? 'Target harian tercapai!' : 'Tetap terhidrasi ya Bu'),
         timestamp: row.recorded_at,
         severity: glasses >= goal ? 'ok' : 'info',
         meta: { waterGlasses: glasses },
@@ -322,39 +414,36 @@ export function mapHealthLogsToState(
     });
   }
 
-  const nextWater = latestWaterToday
+  const nextWater: WaterState = latestWaterToday
     ? {
-        ...fallback.water,
-        dateKey: todayKey,
+        ...baseWater,
         glassesTaken: Math.min(
-          fallback.water.dailyGoal,
+          dailyGoal,
           Math.max(0, Math.round(Number(latestWaterToday.value_primary) || 0)),
         ),
         lastDrinkAt: latestWaterToday.recorded_at,
       }
-    : fallback.water;
-
-  const mergedActivities = activities.length > 0
-    ? [...activities].sort(
-        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-      )
-    : fallback.activities;
+    : baseWater;
 
   return {
-    records: glucoseRecords.length > 0 ? glucoseRecords : fallback.records,
-    symptoms: symptomLogs.length > 0 ? symptomLogs.slice(0, 20) : fallback.symptoms,
+    records: glucoseRecords,
+    symptoms: symptomLogs.slice(0, 20),
     water: nextWater,
-    activities: mergedActivities,
+    activities,
   };
 }
 
+/**
+ * Strictly maps D1 medications and medication_logs without overwriting with old localStorage medications or takenDates.
+ * Preserves local-only UI reminder preferences (shape, repeatDays, soundTone, offset, enabled) for matching D1 IDs.
+ */
 export function mapMedicationsToState(
   medRows: D1MedicationRow[],
   logRows: D1MedicationLogRow[],
-  fallbackMeds: Medication[],
+  previousMeds: Medication[] = [],
 ): { medications: Medication[]; logActivities: ActivityLogEntry[] } {
   if (!Array.isArray(medRows) || medRows.length === 0) {
-    return { medications: fallbackMeds, logActivities: [] };
+    return { medications: [], logActivities: [] };
   }
 
   const takenByMedId = new Map<string, Record<string, boolean>>();
@@ -373,11 +462,7 @@ export function mapMedicationsToState(
   const medications: Medication[] = medRows.map((row) => {
     const id = String(row.id);
     const time = row.schedule_time || '08:00';
-    const localMatch =
-      fallbackMeds.find((m) => m.id === id) ??
-      fallbackMeds.find(
-        (m) => m.name.toLowerCase() === row.name.toLowerCase() && m.time === time,
-      );
+    const prefMatch = previousMeds.find((m) => m.id === id);
 
     return {
       id,
@@ -386,15 +471,12 @@ export function mapMedicationsToState(
       time,
       period: inferPeriodFromTime(time),
       mealTiming: normalizeMealTiming(row.meal_note),
-      shape: localMatch?.shape ?? 'tablet',
-      enabled: localMatch?.enabled ?? true,
-      repeatDays: localMatch?.repeatDays?.length ? localMatch.repeatDays : [...ALL_DAYS],
-      soundTone: localMatch?.soundTone ?? 'lembut',
-      reminderOffsetMinutes: localMatch?.reminderOffsetMinutes ?? 0,
-      takenDates: {
-        ...(localMatch?.takenDates ?? {}),
-        ...(takenByMedId.get(id) ?? {}),
-      },
+      shape: prefMatch?.shape ?? 'tablet',
+      enabled: prefMatch?.enabled ?? true,
+      repeatDays: prefMatch?.repeatDays?.length ? prefMatch.repeatDays : [...ALL_DAYS],
+      soundTone: prefMatch?.soundTone ?? 'lembut',
+      reminderOffsetMinutes: prefMatch?.reminderOffsetMinutes ?? 0,
+      takenDates: takenByMedId.get(id) ?? {},
     };
   });
 
@@ -426,10 +508,9 @@ export function mapMedicationsToState(
 export function mergeCloudActivities(
   healthActivities: ActivityLogEntry[],
   medLogActivities: ActivityLogEntry[],
-  fallbackActivities: ActivityLogEntry[],
 ): ActivityLogEntry[] {
   const combined = [...healthActivities, ...medLogActivities];
-  if (combined.length === 0) return fallbackActivities;
+  if (combined.length === 0) return [];
   let merged: ActivityLogEntry[] = [];
   for (const item of combined) {
     merged = appendActivity(merged, item);
@@ -437,10 +518,85 @@ export function mergeCloudActivities(
   return merged;
 }
 
+export function loadOfflineQueue(): OfflineMutation[] {
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OfflineMutation[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveOfflineQueue(queue: OfflineMutation[]): void {
+  try {
+    window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function enqueueOfflineMutation(
+  mutation: Omit<OfflineMutation, 'id' | 'createdAt'>,
+): OfflineMutation[] {
+  const next: OfflineMutation[] = [
+    ...loadOfflineQueue(),
+    {
+      ...mutation,
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  saveOfflineQueue(next);
+  return next;
+}
+
+export async function executeMutationRequest(mutation: Pick<OfflineMutation, 'endpoint' | 'method' | 'body' | 'queryId'>): Promise<boolean> {
+  const url =
+    mutation.method === 'DELETE' && mutation.queryId
+      ? `${mutation.endpoint}?id=${mutation.queryId}`
+      : mutation.endpoint;
+
+  try {
+    const res = await fetch(url, {
+      method: mutation.method,
+      cache: 'no-store',
+      headers: {
+        ...(mutation.body ? { 'Content-Type': 'application/json' } : {}),
+        Accept: 'application/json',
+      },
+      body: mutation.body ? JSON.stringify(mutation.body) : undefined,
+    });
+    if (!res.ok || !isJsonResponse(res)) return false;
+    const json = (await res.json()) as { ok?: boolean };
+    return json?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function flushOfflineQueue(
+  queue: OfflineMutation[] = loadOfflineQueue(),
+  executor: (m: OfflineMutation) => Promise<boolean> = executeMutationRequest,
+): Promise<{ flushedCount: number; remaining: OfflineMutation[]; hadError: boolean }> {
+  let flushedCount = 0;
+  for (let i = 0; i < queue.length; i += 1) {
+    const ok = await executor(queue[i]);
+    if (!ok) {
+      const remaining = queue.slice(i);
+      return { flushedCount, remaining, hadError: true };
+    }
+    flushedCount += 1;
+  }
+  return { flushedCount, remaining: [], hadError: false };
+}
+
 export async function fetchCloudHealth(): Promise<D1HealthLogRow[] | null> {
   try {
     const res = await fetch('/api/health', {
       method: 'GET',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
     if (!res.ok || !isJsonResponse(res)) return null;
@@ -459,6 +615,7 @@ export async function fetchCloudMedications(): Promise<{
   try {
     const res = await fetch('/api/medications', {
       method: 'GET',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
     if (!res.ok || !isJsonResponse(res)) return null;
@@ -478,39 +635,41 @@ export async function fetchCloudMedications(): Promise<{
 }
 
 export async function postCloudHealth(payload: HealthApiPayload): Promise<boolean> {
-  try {
-    const res = await fetch('/api/health', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok || !isJsonResponse(res)) return false;
-    const json = (await res.json()) as { ok?: boolean };
-    return json?.ok === true;
-  } catch {
-    return false;
-  }
+  return executeMutationRequest({
+    endpoint: '/api/health',
+    method: 'POST',
+    body: payload as unknown as Record<string, unknown>,
+  });
 }
 
-export async function postCloudMedication(
-  payload: Record<string, unknown>,
-): Promise<boolean> {
-  try {
-    const res = await fetch('/api/medications', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok || !isJsonResponse(res)) return false;
-    const json = (await res.json()) as { ok?: boolean };
-    return json?.ok === true;
-  } catch {
-    return false;
-  }
+export async function deleteCloudHealth(id: number): Promise<boolean> {
+  return executeMutationRequest({
+    endpoint: '/api/health',
+    method: 'DELETE',
+    queryId: id,
+  });
+}
+
+export async function postCloudMedication(payload: Record<string, unknown>): Promise<boolean> {
+  return executeMutationRequest({
+    endpoint: '/api/medications',
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function putCloudMedication(payload: Record<string, unknown>): Promise<boolean> {
+  return executeMutationRequest({
+    endpoint: '/api/medications',
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export async function deleteCloudMedication(id: number): Promise<boolean> {
+  return executeMutationRequest({
+    endpoint: '/api/medications',
+    method: 'DELETE',
+    queryId: id,
+  });
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Droplets,
@@ -45,15 +45,27 @@ import {
   buildMedicationTakenPayload,
   buildSosPayload,
   buildSymptomPayload,
+  buildUpdateMedicationPayload,
   buildWaterPayload,
   CloudSyncStatus,
+  createEmptyClinicalState,
+  deleteCloudHealth,
+  deleteCloudMedication,
+  enqueueOfflineMutation,
+  extractD1HealthLogId,
   fetchCloudHealth,
   fetchCloudMedications,
+  flushOfflineQueue,
+  loadOfflineQueue,
+  loadSettingsOnly,
   mapHealthLogsToState,
   mapMedicationsToState,
   mergeCloudActivities,
+  parseD1NumericId,
   postCloudHealth,
   postCloudMedication,
+  putCloudMedication,
+  saveOfflineQueue,
 } from './utils/cloudSync';
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
@@ -64,8 +76,12 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 ];
 
 export default function App() {
-  const [state, setState] = useState<PersistedHealthState>(() => loadHydratedState());
+  const [state, setState] = useState<PersistedHealthState>(() =>
+    createEmptyClinicalState(loadSettingsOnly()),
+  );
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('syncing');
+  const [pendingCount, setPendingCount] = useState<number>(() => loadOfflineQueue().length);
+  const hydratedRef = useRef(false);
   const [activeTab, setActiveTab] = useState<AppTab>('beranda');
   const [glucoseSubTab, setGlucoseSubTab] = useState<'cek' | 'riwayat'>('cek');
   const [sosOpen, setSosOpen] = useState(false);
@@ -85,52 +101,45 @@ export default function App() {
     document.documentElement.style.setProperty('--font-scale', String(scale));
   }, [state.settings.fontScale]);
 
-  // Persist cache fallback to localStorage on every update
+  // Persist localStorage cache ONLY after initial sync resolves so empty mount state never wipes offline cache
   useEffect(() => {
+    if (!hydratedRef.current) return;
     savePersistedState(state);
   }, [state]);
 
-  // Hydrate primary health, water, symptoms, history, and medications from Cloudflare D1
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const [healthRows, medsResult] = await Promise.all([
-        fetchCloudHealth(),
-        fetchCloudMedications(),
-      ]);
-      if (!active) return;
-
-      const connected = healthRows !== null || medsResult !== null;
-      if (!connected) {
-        setCloudStatus('offline');
-        return;
-      }
-
+  // Apply authoritative D1 snapshot (never overwriting D1 results with stale localStorage clinical data)
+  const applyD1Snapshot = useCallback(
+    (
+      healthRows: Awaited<ReturnType<typeof fetchCloudHealth>>,
+      medsResult: Awaited<ReturnType<typeof fetchCloudMedications>>,
+    ) => {
       setState((prev) => {
-        const healthMapped = healthRows
-          ? mapHealthLogsToState(healthRows, prev)
-          : {
-              records: prev.records,
-              symptoms: prev.symptoms,
-              water: prev.water,
-              activities: prev.activities,
-            };
+        const healthMapped =
+          healthRows !== null
+            ? mapHealthLogsToState(healthRows, {
+                dailyGoal: prev.water.dailyGoal,
+                intervalHours: prev.water.intervalHours,
+              })
+            : {
+                records: prev.records,
+                symptoms: prev.symptoms,
+                water: prev.water,
+                activities: [],
+              };
 
-        const medsMapped = medsResult
-          ? mapMedicationsToState(medsResult.medications, medsResult.logs, prev.medications)
-          : {
-              medications: prev.medications,
-              logActivities: [],
-            };
+        const medsMapped =
+          medsResult !== null
+            ? mapMedicationsToState(medsResult.medications, medsResult.logs, prev.medications)
+            : {
+                medications: prev.medications,
+                logActivities: [],
+              };
 
-        const hasHealthRows = Boolean(healthRows && healthRows.length > 0);
-        const hasMedLogs = medsMapped.logActivities.length > 0;
-        const activities =
-          hasHealthRows || hasMedLogs
+        const nextActivities =
+          healthRows !== null || medsResult !== null
             ? mergeCloudActivities(
-                hasHealthRows ? healthMapped.activities : [],
-                medsMapped.logActivities,
-                prev.activities,
+                healthRows !== null ? healthMapped.activities : [],
+                medsResult !== null ? medsMapped.logActivities : [],
               )
             : prev.activities;
 
@@ -140,16 +149,73 @@ export default function App() {
           symptoms: healthMapped.symptoms,
           water: healthMapped.water,
           medications: medsMapped.medications,
-          activities,
+          activities: nextActivities,
         };
       });
-      setCloudStatus('cloud');
+    },
+    [],
+  );
+
+  // Refresh authoritative data from Cloudflare D1 (always GET fresh data)
+  const refreshFromCloud = useCallback(async (): Promise<boolean> => {
+    const [healthRows, medsResult] = await Promise.all([
+      fetchCloudHealth(),
+      fetchCloudMedications(),
+    ]);
+    if (healthRows === null && medsResult === null) {
+      return false;
+    }
+    applyD1Snapshot(healthRows, medsResult);
+    return true;
+  }, [applyD1Snapshot]);
+
+  // On mount, always fetch latest data from D1; replay queued offline writes if online; fall back to localStorage ONLY on failure
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [initialHealth, initialMeds] = await Promise.all([
+        fetchCloudHealth(),
+        fetchCloudMedications(),
+      ]);
+      if (!active) return;
+
+      const connected = initialHealth !== null || initialMeds !== null;
+      if (!connected) {
+        const cached = loadHydratedState();
+        setState((prev) => ({
+          ...cached,
+          settings: prev.settings,
+        }));
+        setPendingCount(loadOfflineQueue().length);
+        setCloudStatus('offline');
+        hydratedRef.current = true;
+        return;
+      }
+
+      const queued = loadOfflineQueue();
+      if (queued.length > 0) {
+        const flushResult = await flushOfflineQueue(queued);
+        if (!active) return;
+        saveOfflineQueue(flushResult.remaining);
+        setPendingCount(flushResult.remaining.length);
+        if (flushResult.flushedCount > 0) {
+          await refreshFromCloud();
+        } else {
+          applyD1Snapshot(initialHealth, initialMeds);
+        }
+        setCloudStatus(flushResult.hadError ? 'offline' : 'cloud');
+      } else {
+        applyD1Snapshot(initialHealth, initialMeds);
+        setPendingCount(0);
+        setCloudStatus('cloud');
+      }
+      hydratedRef.current = true;
     })();
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyD1Snapshot, refreshFromCloud]);
 
   // Close open dialogs on Escape key
   useEffect(() => {
@@ -175,24 +241,42 @@ export default function App() {
     (a) => getDateKey(new Date(a.timestamp)) === todayKeyNow,
   ).length;
 
+  const queueOffline = (
+    mutation: Parameters<typeof enqueueOfflineMutation>[0],
+  ) => {
+    const nextQueue = enqueueOfflineMutation(mutation);
+    setPendingCount(nextQueue.length);
+    setCloudStatus('offline');
+  };
+
   const handleOpenSos = () => {
     setSosOpen(true);
-    setState((prev) => ({
-      ...prev,
-      activities: appendActivity(
-        prev.activities,
-        createActivityEntry({
-          type: 'sos',
-          title: 'Membuka Bantuan Darurat (SOS)',
-          detail: 'Tercatat otomatis untuk pemantauan keluarga',
-          severity: 'urgent',
-        }),
-      ),
-    }));
-    void postCloudHealth(buildSosPayload()).then((ok) => {
-      if (ok) setCloudStatus('cloud');
-      else setCloudStatus('offline');
-    });
+    const payload = buildSosPayload();
+    void (async () => {
+      const ok = await postCloudHealth(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/health',
+        method: 'POST',
+        body: payload as unknown as Record<string, unknown>,
+      });
+      setState((prev) => ({
+        ...prev,
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'sos',
+            title: 'Membuka Bantuan Darurat (SOS)',
+            detail: 'Tercatat otomatis untuk pemantauan keluarga',
+            severity: 'urgent',
+          }),
+        ),
+      }));
+    })();
   };
 
   const handleLogManualActivity = (input: {
@@ -201,28 +285,58 @@ export default function App() {
     severity: ActivitySeverity;
     timestamp: string;
   }) => {
-    setState((prev) => ({
-      ...prev,
-      activities: appendActivity(
-        prev.activities,
-        createActivityEntry({
-          type: 'aktivitas',
-          title: input.title,
-          detail: input.detail,
-          severity: input.severity,
-          timestamp: input.timestamp,
-        }),
-      ),
-    }));
-    void postCloudHealth(
-      buildActivityPayload(input.title, input.detail, input.severity),
-    ).then((ok) => {
-      if (ok) setCloudStatus('cloud');
-      else setCloudStatus('offline');
-    });
+    const payload = buildActivityPayload(input.title, input.detail, input.severity);
+    void (async () => {
+      const ok = await postCloudHealth(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/health',
+        method: 'POST',
+        body: payload as unknown as Record<string, unknown>,
+      });
+      setState((prev) => ({
+        ...prev,
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'aktivitas',
+            title: input.title,
+            detail: input.detail,
+            severity: input.severity,
+            timestamp: input.timestamp,
+          }),
+        ),
+      }));
+    })();
   };
 
   const handleDeleteActivity = (id: string) => {
+    const d1Id = extractD1HealthLogId(id);
+    if (d1Id !== null) {
+      void (async () => {
+        const ok = await deleteCloudHealth(d1Id);
+        if (ok) {
+          setCloudStatus('cloud');
+          await refreshFromCloud();
+          return;
+        }
+        queueOffline({
+          endpoint: '/api/health',
+          method: 'DELETE',
+          queryId: d1Id,
+        });
+        setState((prev) => ({
+          ...prev,
+          activities: prev.activities.filter((a) => a.id !== id),
+        }));
+      })();
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
       activities: prev.activities.filter((a) => a.id !== id),
@@ -233,107 +347,147 @@ export default function App() {
     const todayKey = getDateKey();
     const targetNow = state.medications.find((m) => m.id === medId);
     const nextValNow = targetNow ? !targetNow.takenDates[todayKey] : true;
-
-    setState((prev) => {
-      const target = prev.medications.find((m) => m.id === medId);
-      const nextVal = target ? !target.takenDates[todayKey] : true;
-      const entry = target
-        ? createActivityEntry({
-            type: 'obat',
-            title: nextVal
-              ? `Minum ${target.name} (${target.dose})`
-              : `Batal centang ${target.name}`,
-            detail: nextVal ? `Jadwal ${target.time} selesai diminum` : 'Status dikembalikan ke belum diminum',
-            severity: nextVal ? 'ok' : 'info',
-            meta: { medicationId: target.id },
-          })
-        : null;
-
-      return {
-        ...prev,
-        medications: prev.medications.map((m) => {
-          if (m.id !== medId) return m;
-          return {
-            ...m,
-            takenDates: { ...m.takenDates, [todayKey]: nextVal },
-          };
-        }),
-        activities: entry ? appendActivity(prev.activities, entry) : prev.activities,
-      };
-    });
-
     const payload = buildMedicationTakenPayload(medId, nextValNow);
-    if (payload) {
-      void postCloudMedication(payload).then((ok) => {
-        if (ok) setCloudStatus('cloud');
-        else setCloudStatus('offline');
+
+    const applyLocalToggle = () => {
+      setState((prev) => {
+        const target = prev.medications.find((m) => m.id === medId);
+        const nextVal = target ? !target.takenDates[todayKey] : true;
+        const entry = target
+          ? createActivityEntry({
+              type: 'obat',
+              title: nextVal
+                ? `Minum ${target.name} (${target.dose})`
+                : `Batal centang ${target.name}`,
+              detail: nextVal
+                ? `Jadwal ${target.time} selesai diminum`
+                : 'Status dikembalikan ke belum diminum',
+              severity: nextVal ? 'ok' : 'info',
+              meta: { medicationId: target.id },
+            })
+          : null;
+
+        return {
+          ...prev,
+          medications: prev.medications.map((m) => {
+            if (m.id !== medId) return m;
+            return {
+              ...m,
+              takenDates: { ...m.takenDates, [todayKey]: nextVal },
+            };
+          }),
+          activities: entry ? appendActivity(prev.activities, entry) : prev.activities,
+        };
       });
+    };
+
+    if (!payload) {
+      applyLocalToggle();
+      return;
     }
+
+    void (async () => {
+      const ok = await postCloudMedication(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/medications',
+        method: 'POST',
+        body: payload,
+      });
+      applyLocalToggle();
+    })();
   };
 
   const handleAddMedication = (med: Omit<Medication, 'id' | 'takenDates'>) => {
-    const newMed: Medication = {
-      ...med,
-      id: `med-${Date.now()}`,
-      takenDates: {},
-    };
-    setState((prev) => ({
-      ...prev,
-      medications: [...prev.medications, newMed],
-      activities: appendActivity(
-        prev.activities,
-        createActivityEntry({
-          type: 'obat',
-          title: `Tambah jadwal obat: ${newMed.name}`,
-          detail: `${newMed.dose} · Jam ${newMed.time}`,
-          severity: 'info',
-          meta: { medicationId: newMed.id },
-        }),
-      ),
-    }));
-
-    void postCloudMedication(buildAddMedicationPayload(med)).then(async (ok) => {
-      if (!ok) {
-        setCloudStatus('offline');
+    const payload = buildAddMedicationPayload(med);
+    void (async () => {
+      const ok = await postCloudMedication(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
         return;
       }
-      setCloudStatus('cloud');
-      const medsResult = await fetchCloudMedications();
-      if (!medsResult) return;
-      setState((prev) => {
-        const mapped = mapMedicationsToState(
-          medsResult.medications,
-          medsResult.logs,
-          prev.medications,
-        );
-        return {
-          ...prev,
-          medications: mapped.medications,
-        };
+      queueOffline({
+        endpoint: '/api/medications',
+        method: 'POST',
+        body: payload,
       });
-    });
+      const newMed: Medication = {
+        ...med,
+        id: `med-${Date.now()}`,
+        takenDates: {},
+      };
+      setState((prev) => ({
+        ...prev,
+        medications: [...prev.medications, newMed],
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'obat',
+            title: `Tambah jadwal obat: ${newMed.name}`,
+            detail: `${newMed.dose} · Jam ${newMed.time}`,
+            severity: 'info',
+            meta: { medicationId: newMed.id },
+          }),
+        ),
+      }));
+    })();
   };
 
   const handleUpdateMedication = (
     medId: string,
     med: Omit<Medication, 'id' | 'takenDates'>,
   ) => {
-    setState((prev) => ({
-      ...prev,
-      medications: prev.medications.map((m) =>
-        m.id === medId ? { ...med, id: m.id, takenDates: m.takenDates } : m,
-      ),
-      activities: appendActivity(
-        prev.activities,
-        createActivityEntry({
-          type: 'obat',
-          title: `Ubah jadwal obat: ${med.name}`,
-          detail: `${med.dose} · Jam ${med.time} · Pengingat ${med.enabled ? 'aktif' : 'mati'}`,
-          severity: 'info',
-          meta: { medicationId: medId },
-        }),
-      ),
-    }));
+    const applyLocalUpdate = () => {
+      setState((prev) => ({
+        ...prev,
+        medications: prev.medications.map((m) =>
+          m.id === medId ? { ...med, id: m.id, takenDates: m.takenDates } : m,
+        ),
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'obat',
+            title: `Ubah jadwal obat: ${med.name}`,
+            detail: `${med.dose} · Jam ${med.time} · Pengingat ${med.enabled ? 'aktif' : 'mati'}`,
+            severity: 'info',
+            meta: { medicationId: medId },
+          }),
+        ),
+      }));
+    };
+
+    const payload = buildUpdateMedicationPayload(medId, med);
+    if (!payload) {
+      applyLocalUpdate();
+      return;
+    }
+
+    void (async () => {
+      const ok = await putCloudMedication(payload);
+      if (ok) {
+        // Keep local UI-only reminder preferences (shape, days, tone, offset, enabled)
+        setState((prev) => ({
+          ...prev,
+          medications: prev.medications.map((m) =>
+            m.id === medId ? { ...med, id: m.id, takenDates: m.takenDates } : m,
+          ),
+        }));
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/medications',
+        method: 'PUT',
+        body: payload,
+      });
+      applyLocalUpdate();
+    })();
   };
 
   const handleToggleMedicationReminder = (medId: string) => {
@@ -362,63 +516,119 @@ export default function App() {
   };
 
   const handleDeleteMedication = (medId: string) => {
-    setState((prev) => {
-      const target = prev.medications.find((m) => m.id === medId);
-      return {
-        ...prev,
-        medications: prev.medications.filter((m) => m.id !== medId),
-        activities: target
-          ? appendActivity(
-              prev.activities,
-              createActivityEntry({
-                type: 'obat',
-                title: `Hapus jadwal obat: ${target.name}`,
-                detail: `Jadwal jam ${target.time} dihapus`,
-                severity: 'warn',
-                meta: { medicationId: medId },
-              }),
-            )
-          : prev.activities,
-      };
-    });
+    const applyLocalDelete = () => {
+      setState((prev) => {
+        const target = prev.medications.find((m) => m.id === medId);
+        return {
+          ...prev,
+          medications: prev.medications.filter((m) => m.id !== medId),
+          activities: target
+            ? appendActivity(
+                prev.activities,
+                createActivityEntry({
+                  type: 'obat',
+                  title: `Hapus jadwal obat: ${target.name}`,
+                  detail: `Jadwal jam ${target.time} dihapus`,
+                  severity: 'warn',
+                  meta: { medicationId: medId },
+                }),
+              )
+            : prev.activities,
+        };
+      });
+    };
+
+    const numericId = parseD1NumericId(medId);
+    if (numericId === null) {
+      applyLocalDelete();
+      return;
+    }
+
+    void (async () => {
+      const ok = await deleteCloudMedication(numericId);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/medications',
+        method: 'DELETE',
+        queryId: numericId,
+      });
+      applyLocalDelete();
+    })();
   };
 
   const handleAddGlucose = (value: number, category: GlucoseCategory, note?: string) => {
-    const nowIso = new Date().toISOString();
-    const newRec = {
-      id: `rec-${Date.now()}`,
-      value,
-      category,
-      timestamp: nowIso,
-      note,
-    };
-    const ev = evaluateGlucose(value, category);
-    setState((prev) => ({
-      ...prev,
-      records: [newRec, ...prev.records],
-      activities: appendActivity(
-        prev.activities,
-        createActivityEntry({
-          type: 'gula',
-          title: `Cek gula darah ${value} mg/dL (${CATEGORY_LABELS[category]})`,
-          detail: note ? `${ev.shortLabel} · ${note}` : ev.shortLabel,
-          timestamp: nowIso,
-          severity: ev.level === 'normal' ? 'ok' : ev.level === 'waspada' ? 'warn' : 'urgent',
-          meta: {
-            glucoseValue: value,
-            glucoseLevel: ev.level,
-            categoryLabel: CATEGORY_LABELS[category],
-          },
-        }),
-      ),
-    }));
-    void postCloudHealth(buildGlucosePayload(value, category, note)).then((ok) => {
-      if (ok) setCloudStatus('cloud');
-      else setCloudStatus('offline');
-    });
+    const payload = buildGlucosePayload(value, category, note);
+    void (async () => {
+      const ok = await postCloudHealth(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/health',
+        method: 'POST',
+        body: payload as unknown as Record<string, unknown>,
+      });
+      const nowIso = new Date().toISOString();
+      const newRec = {
+        id: `rec-${Date.now()}`,
+        value,
+        category,
+        timestamp: nowIso,
+        note,
+      };
+      const ev = evaluateGlucose(value, category);
+      setState((prev) => ({
+        ...prev,
+        records: [newRec, ...prev.records],
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'gula',
+            title: `Cek gula darah ${value} mg/dL (${CATEGORY_LABELS[category]})`,
+            detail: note ? `${ev.shortLabel} · ${note}` : ev.shortLabel,
+            timestamp: nowIso,
+            severity: ev.level === 'normal' ? 'ok' : ev.level === 'waspada' ? 'warn' : 'urgent',
+            meta: {
+              glucoseValue: value,
+              glucoseLevel: ev.level,
+              categoryLabel: CATEGORY_LABELS[category],
+            },
+          }),
+        ),
+      }));
+    })();
   };
 
   const handleDeleteGlucose = (id: string) => {
+    const d1Id = extractD1HealthLogId(id);
+    if (d1Id !== null) {
+      void (async () => {
+        const ok = await deleteCloudHealth(d1Id);
+        if (ok) {
+          setCloudStatus('cloud');
+          await refreshFromCloud();
+          return;
+        }
+        queueOffline({
+          endpoint: '/api/health',
+          method: 'DELETE',
+          queryId: d1Id,
+        });
+        setState((prev) => ({
+          ...prev,
+          records: prev.records.filter((r) => r.id !== id),
+          activities: prev.activities.filter((a) => a.id !== `d1-health-${d1Id}`),
+        }));
+      })();
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
       records: prev.records.filter((r) => r.id !== id),
@@ -429,91 +639,110 @@ export default function App() {
     const todayKey = getDateKey();
     const baseNow = state.water.dateKey === todayKey ? state.water.glassesTaken : 0;
     const nextNow = Math.min(state.water.dailyGoal, baseNow + 1);
-    const changedNow = nextNow !== baseNow;
+    if (nextNow === baseNow) return;
+    const payload = buildWaterPayload(nextNow, state.water.dailyGoal);
 
-    setState((prev) => {
-      const baseCount = prev.water.dateKey === todayKey ? prev.water.glassesTaken : 0;
-      const nextCount = Math.min(prev.water.dailyGoal, baseCount + 1);
-      const changed = nextCount !== baseCount;
-      return {
+    void (async () => {
+      const ok = await postCloudHealth(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/health',
+        method: 'POST',
+        body: payload as unknown as Record<string, unknown>,
+      });
+      setState((prev) => ({
         ...prev,
         water: {
           ...prev.water,
           dateKey: todayKey,
-          glassesTaken: nextCount,
+          glassesTaken: nextNow,
           lastDrinkAt: new Date().toISOString(),
         },
-        activities: changed
-          ? appendActivity(
-              prev.activities,
-              createActivityEntry({
-                type: 'air',
-                title: `Minum air putih (${nextCount}/${prev.water.dailyGoal} gelas)`,
-                detail: nextCount >= prev.water.dailyGoal ? 'Target harian tercapai!' : 'Tetap terhidrasi ya Bu',
-                severity: nextCount >= prev.water.dailyGoal ? 'ok' : 'info',
-                meta: { waterGlasses: nextCount },
-              }),
-            )
-          : prev.activities,
-      };
-    });
-
-    if (changedNow) {
-      void postCloudHealth(buildWaterPayload(nextNow, state.water.dailyGoal)).then((ok) => {
-        if (ok) setCloudStatus('cloud');
-        else setCloudStatus('offline');
-      });
-    }
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'air',
+            title: `Minum air putih (${nextNow}/${prev.water.dailyGoal} gelas)`,
+            detail:
+              nextNow >= prev.water.dailyGoal
+                ? 'Target harian tercapai!'
+                : 'Tetap terhidrasi ya Bu',
+            severity: nextNow >= prev.water.dailyGoal ? 'ok' : 'info',
+            meta: { waterGlasses: nextNow },
+          }),
+        ),
+      }));
+    })();
   };
 
   const handleRemoveWaterGlass = () => {
     const nextNow = Math.max(0, state.water.glassesTaken - 1);
-    const changedNow = nextNow !== state.water.glassesTaken;
+    if (nextNow === state.water.glassesTaken) return;
+    const payload = buildWaterPayload(nextNow, state.water.dailyGoal);
 
-    setState((prev) => ({
-      ...prev,
-      water: {
-        ...prev.water,
-        glassesTaken: Math.max(0, prev.water.glassesTaken - 1),
-      },
-    }));
-
-    if (changedNow) {
-      void postCloudHealth(buildWaterPayload(nextNow, state.water.dailyGoal)).then((ok) => {
-        if (ok) setCloudStatus('cloud');
-        else setCloudStatus('offline');
+    void (async () => {
+      const ok = await postCloudHealth(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/health',
+        method: 'POST',
+        body: payload as unknown as Record<string, unknown>,
       });
-    }
+      setState((prev) => ({
+        ...prev,
+        water: {
+          ...prev.water,
+          glassesTaken: nextNow,
+        },
+      }));
+    })();
   };
 
   const handleSelectSymptom = (symptom: SymptomType) => {
-    const nowIso = new Date().toISOString();
-    const meta = SYMPTOM_META[symptom];
-    const entry = {
-      id: `sym-${Date.now()}`,
-      symptom,
-      timestamp: nowIso,
-    };
-    setState((prev) => ({
-      ...prev,
-      symptoms: [entry, ...prev.symptoms].slice(0, 20),
-      activities: appendActivity(
-        prev.activities,
-        createActivityEntry({
-          type: 'gejala',
-          title: `Merasa ${meta.label}`,
-          detail: meta.advice,
-          timestamp: nowIso,
-          severity: meta.severity === 'urgent' ? 'urgent' : meta.severity === 'warn' ? 'warn' : 'ok',
-          meta: { symptom },
-        }),
-      ),
-    }));
-
-    void postCloudHealth(buildSymptomPayload(symptom)).then((ok) => {
-      if (ok) setCloudStatus('cloud');
-      else setCloudStatus('offline');
-    });
+    const payload = buildSymptomPayload(symptom);
+    void (async () => {
+      const ok = await postCloudHealth(payload);
+      if (ok) {
+        setCloudStatus('cloud');
+        await refreshFromCloud();
+        return;
+      }
+      queueOffline({
+        endpoint: '/api/health',
+        method: 'POST',
+        body: payload as unknown as Record<string, unknown>,
+      });
+      const nowIso = new Date().toISOString();
+      const meta = SYMPTOM_META[symptom];
+      const entry = {
+        id: `sym-${Date.now()}`,
+        symptom,
+        timestamp: nowIso,
+      };
+      setState((prev) => ({
+        ...prev,
+        symptoms: [entry, ...prev.symptoms].slice(0, 20),
+        activities: appendActivity(
+          prev.activities,
+          createActivityEntry({
+            type: 'gejala',
+            title: `Merasa ${meta.label}`,
+            detail: meta.advice,
+            timestamp: nowIso,
+            severity: meta.severity === 'urgent' ? 'urgent' : meta.severity === 'warn' ? 'warn' : 'ok',
+            meta: { symptom },
+          }),
+        ),
+      }));
+    })();
   };
 
   const handleChangeFontScale = (level: FontScaleLevel) => {
@@ -626,7 +855,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 pt-5 pb-24 lg:px-6 lg:pt-8 lg:pb-12">
+      <main className="mx-auto max-w-6xl px-4 pt-5 pb-8 lg:px-6 lg:pt-8 lg:pb-12">
         {activeTab === 'beranda' && (
           <HomeView
             motherName={state.settings.contact.motherName}
@@ -693,16 +922,18 @@ export default function App() {
         )}
       </main>
 
-      {/* Desktop Footer */}
-      <footer className="hidden lg:block border-t border-slate-200/70 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5 text-xs text-slate-600">
+      {/* Footer with honest Cloud D1 sync status (visible on desktop & mobile above bottom nav) */}
+      <footer className="border-t border-slate-200/70 bg-white pb-[64px] lg:pb-0">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-xs text-slate-600 lg:px-6 lg:py-5">
           <p>
             Sahabat Sehat Ibu ·{' '}
             {cloudStatus === 'cloud'
-              ? 'Tersimpan di Cloud (D1)'
+              ? 'Cloud D1 Terhubung'
               : cloudStatus === 'syncing'
-                ? 'Menyinkronkan ke Cloud (D1)...'
-                : 'Data tersimpan lokal di perangkat Anda (offline)'}
+                ? 'Menghubungkan ke Cloud D1...'
+                : pendingCount > 0
+                  ? `Mode Offline (Cache Lokal) · ${pendingCount} menunggu sinkron`
+                  : 'Mode Offline (Cache Lokal)'}
           </p>
           <button
             type="button"

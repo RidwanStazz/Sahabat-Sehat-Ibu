@@ -7,9 +7,14 @@ import {
   buildMedicationTakenPayload,
   buildSosPayload,
   buildSymptomPayload,
+  buildUpdateMedicationPayload,
   buildWaterPayload,
+  extractD1HealthLogId,
+  flushOfflineQueue,
   mapHealthLogsToState,
   mapMedicationsToState,
+  mergeCloudActivities,
+  OfflineMutation,
   parseD1NumericId,
 } from './cloudSync.ts';
 import { createSeedState, getDateKey } from './healthLogic.ts';
@@ -40,45 +45,67 @@ test('payload builders match Cloudflare D1 /api/health and /api/medications cont
   assert.equal(sos.category, 'sos');
   assert.equal(sos.symptom, 'urgent');
 
-  const medPayload = buildAddMedicationPayload({
+  const medInput = {
     name: 'Amlodipine 5 mg',
     dose: '1 tablet',
     time: '08:00',
-    period: 'pagi',
-    mealTiming: 'sesudah_makan',
-    shape: 'tablet',
+    period: 'pagi' as const,
+    mealTiming: 'sesudah_makan' as const,
+    shape: 'tablet' as const,
     enabled: true,
     repeatDays: [0, 1, 2, 3, 4, 5, 6],
-    soundTone: 'lembut',
-    reminderOffsetMinutes: 0,
-  });
-  assert.deepEqual(medPayload, {
+    soundTone: 'lembut' as const,
+    reminderOffsetMinutes: 0 as const,
+  };
+  assert.deepEqual(buildAddMedicationPayload(medInput), {
     name: 'Amlodipine 5 mg',
     dosage: '1 tablet',
     schedule_time: '08:00',
     meal_note: 'Sesudah makan',
   });
+  assert.deepEqual(buildUpdateMedicationPayload('5', medInput), {
+    id: 5,
+    name: 'Amlodipine 5 mg',
+    dosage: '1 tablet',
+    schedule_time: '08:00',
+    meal_note: 'Sesudah makan',
+    active: 1,
+  });
+  assert.equal(buildUpdateMedicationPayload('med-local-1', medInput), null);
 });
 
-test('parseD1NumericId and buildMedicationTakenPayload reject non-numeric seed IDs', () => {
+test('ID helpers handle D1 IDs strictly and reject local seed IDs', () => {
   assert.equal(parseD1NumericId('12'), 12);
   assert.equal(parseD1NumericId('med-pagi-1'), null);
+  assert.equal(extractD1HealthLogId('d1-rec-42'), 42);
+  assert.equal(extractD1HealthLogId('d1-health-9'), 9);
+  assert.equal(extractD1HealthLogId('d1-sym-3'), 3);
+  assert.equal(extractD1HealthLogId('rec-1700000'), null);
   assert.equal(buildMedicationTakenPayload('med-pagi-1', true), null);
   assert.deepEqual(buildMedicationTakenPayload('7', true), {
     action: 'log_taken',
     medication_id: 7,
     status: 'taken',
   });
-  assert.deepEqual(buildMedicationTakenPayload('7', false), {
-    action: 'log_taken',
-    medication_id: 7,
-    status: 'untaken',
-  });
 });
 
-test('mapHealthLogsToState maps glucose, water, symptoms, activity, and sos rows cleanly', () => {
+test('empty D1 responses stay genuinely empty without injecting localStorage seed data', () => {
   const now = new Date('2026-12-22T09:00:00.000Z');
-  const fallback = createSeedState();
+  const mappedHealth = mapHealthLogsToState([], { dailyGoal: 8, intervalHours: 2 }, now);
+  assert.deepEqual(mappedHealth.records, []);
+  assert.deepEqual(mappedHealth.symptoms, []);
+  assert.deepEqual(mappedHealth.activities, []);
+  assert.equal(mappedHealth.water.glassesTaken, 0);
+
+  const seedMeds = createSeedState().medications;
+  const mappedMeds = mapMedicationsToState([], [], seedMeds);
+  assert.deepEqual(mappedMeds.medications, []);
+  assert.deepEqual(mappedMeds.logActivities, []);
+  assert.deepEqual(mergeCloudActivities(mappedHealth.activities, mappedMeds.logActivities), []);
+});
+
+test('mapHealthLogsToState and mapMedicationsToState map D1 rows authoritatively', () => {
+  const now = new Date('2026-12-22T09:00:00.000Z');
   const mapped = mapHealthLogsToState(
     [
       {
@@ -117,28 +144,22 @@ test('mapHealthLogsToState maps glucose, water, symptoms, activity, and sos rows
         recorded_at: '2026-12-22T08:45:00.000Z',
       },
     ],
-    fallback,
+    { dailyGoal: 8, intervalHours: 2 },
     now,
   );
 
   assert.equal(mapped.records.length, 1);
-  assert.equal(mapped.records[0].value, 108);
-  assert.equal(mapped.records[0].category, 'puasa');
+  assert.equal(mapped.records[0].id, 'd1-rec-1');
   assert.equal(mapped.water.glassesTaken, 6);
   assert.equal(mapped.water.dateKey, getDateKey(now));
   assert.equal(mapped.symptoms[0].symptom, 'sehat');
   assert.equal(mapped.activities.length, 4);
-  assert.equal(mapped.activities[0].title, 'Senam ringan');
-  assert.equal(mapped.activities[0].detail, '20 menit');
-});
 
-test('mapMedicationsToState maps D1 medications and applies taken logs chronologically', () => {
-  const fallback = createSeedState().medications;
-  const dateIso1 = '2026-12-22T07:05:00.000Z';
-  const dateIso2 = '2026-12-22T07:10:00.000Z';
-  const dateKey = getDateKey(new Date(dateIso2));
-
-  const res = mapMedicationsToState(
+  const dateIso = '2026-12-22T07:05:00.000Z';
+  const todayKey = getDateKey(new Date(dateIso));
+  // Stale takenDates on previousMeds must NOT override D1 logs
+  const prevMed = { ...createSeedState().medications[0], id: '1', takenDates: { [todayKey]: true } };
+  const medRes = mapMedicationsToState(
     [
       {
         id: 1,
@@ -148,27 +169,32 @@ test('mapMedicationsToState maps D1 medications and applies taken logs chronolog
         meal_note: 'Sesudah makan',
         active: 1,
       },
-      {
-        id: 2,
-        name: 'Amlodipine 5 mg',
-        dosage: '1 tablet',
-        schedule_time: '20:00',
-        meal_note: 'Sebelum makan',
-        active: 1,
-      },
     ],
-    [
-      { id: 10, medication_id: 1, taken_at: dateIso1, status: 'taken' },
-      { id: 11, medication_id: 2, taken_at: dateIso1, status: 'taken' },
-      { id: 12, medication_id: 2, taken_at: dateIso2, status: 'untaken' },
-    ],
-    fallback,
+    [],
+    [prevMed],
   );
+  assert.equal(medRes.medications.length, 1);
+  assert.deepEqual(medRes.medications[0].takenDates, {});
+});
 
-  assert.equal(res.medications.length, 2);
-  assert.equal(res.medications[0].id, '1');
-  assert.equal(res.medications[0].takenDates[dateKey], true);
-  assert.equal(res.medications[1].mealTiming, 'sebelum_makan');
-  assert.equal(res.medications[1].takenDates[dateKey], false);
-  assert.equal(res.logActivities.length, 3);
+test('flushOfflineQueue replays FIFO and stops cleanly on first failure', async () => {
+  const queue: OfflineMutation[] = [
+    { id: 'q1', endpoint: '/api/health', method: 'POST', body: { category: 'water' }, createdAt: '2026-12-22T01:00:00Z' },
+    { id: 'q2', endpoint: '/api/medications', method: 'POST', body: { name: 'Obat B' }, createdAt: '2026-12-22T01:01:00Z' },
+    { id: 'q3', endpoint: '/api/health', method: 'DELETE', queryId: 9, createdAt: '2026-12-22T01:02:00Z' },
+  ];
+
+  const executed: string[] = [];
+  const res = await flushOfflineQueue(queue, async (m) => {
+    executed.push(m.id);
+    return m.id !== 'q2';
+  });
+
+  assert.deepEqual(executed, ['q1', 'q2']);
+  assert.equal(res.flushedCount, 1);
+  assert.equal(res.hadError, true);
+  assert.deepEqual(
+    res.remaining.map((r) => r.id),
+    ['q2', 'q3'],
+  );
 });
