@@ -22,6 +22,7 @@ import {
   evaluateGlucose,
   getDateKey,
   getFontScaleValue,
+  MEAL_TIMING_LABELS,
   savePersistedState,
   SYMPTOM_META,
 } from './utils/healthLogic';
@@ -41,6 +42,7 @@ import { ActivityLogModal } from './components/ActivityLogModal';
 import { OfflineIndicator, PWAInstallPromptStrip } from './components/PWAInstallBanner';
 import { APP_LOGO_URL } from './utils/imageHelper';
 import { applyThemeToDocument } from './utils/theme';
+import { syncRemindersToAndroid } from './nativeReminder';
 import {
   applyCloudSettingsToState,
   buildActivityPayload,
@@ -83,6 +85,17 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
   { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
 ];
 
+function toAndroidReminderPayload(meds: Medication[]) {
+  return meds.map((m) => ({
+    id: m.id,
+    name: m.name,
+    dosage: m.dose,
+    schedule_time: m.time,
+    meal_note: MEAL_TIMING_LABELS[m.mealTiming] || '',
+    active: m.enabled ? 1 : 0,
+  }));
+}
+
 export default function App() {
   const [state, setState] = useState<PersistedHealthState>(() =>
     createEmptyClinicalState(loadSettingsOnly()),
@@ -90,6 +103,8 @@ export default function App() {
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('syncing');
   const [pendingCount, setPendingCount] = useState<number>(() => loadOfflineQueue().length);
   const hydratedRef = useRef(false);
+  const medicationsRef = useRef<Medication[]>(state.medications);
+  medicationsRef.current = state.medications;
   const [activeTab, setActiveTab] = useState<AppTab>('beranda');
   const [glucoseSubTab, setGlucoseSubTab] = useState<'cek' | 'riwayat'>('cek');
   const [sosOpen, setSosOpen] = useState(false);
@@ -189,6 +204,15 @@ export default function App() {
       return false;
     }
     applyD1Snapshot(healthRows, medsResult, settingsResult);
+    if (medsResult !== null) {
+      const mapped = mapMedicationsToState(
+        medsResult.medications,
+        medsResult.logs,
+        medicationsRef.current,
+        settingsResult?.settings?.medicationPrefs,
+      );
+      await syncRemindersToAndroid(toAndroidReminderPayload(mapped.medications));
+    }
     return true;
   }, [applyD1Snapshot]);
 
@@ -214,6 +238,7 @@ export default function App() {
         setPendingCount(loadOfflineQueue().length);
         setCloudStatus('offline');
         hydratedRef.current = true;
+        await syncRemindersToAndroid(toAndroidReminderPayload(cached.medications));
         return;
       }
 
@@ -227,10 +252,28 @@ export default function App() {
           await refreshFromCloud();
         } else {
           applyD1Snapshot(initialHealth, initialMeds, initialSettings);
+          if (initialMeds !== null) {
+            const mapped = mapMedicationsToState(
+              initialMeds.medications,
+              initialMeds.logs,
+              [],
+              initialSettings?.settings?.medicationPrefs,
+            );
+            await syncRemindersToAndroid(toAndroidReminderPayload(mapped.medications));
+          }
         }
         setCloudStatus(flushResult.hadError ? 'offline' : 'cloud');
       } else {
         applyD1Snapshot(initialHealth, initialMeds, initialSettings);
+        if (initialMeds !== null) {
+          const mapped = mapMedicationsToState(
+            initialMeds.medications,
+            initialMeds.logs,
+            [],
+            initialSettings?.settings?.medicationPrefs,
+          );
+          await syncRemindersToAndroid(toAndroidReminderPayload(mapped.medications));
+        }
         setPendingCount(0);
         setCloudStatus('cloud');
       }
@@ -446,6 +489,7 @@ export default function App() {
         id: `med-${Date.now()}`,
         takenDates: {},
       };
+      const nextMeds = [...state.medications, newMed];
       setState((prev) => ({
         ...prev,
         medications: [...prev.medications, newMed],
@@ -460,6 +504,7 @@ export default function App() {
           }),
         ),
       }));
+      await syncRemindersToAndroid(toAndroidReminderPayload(nextMeds));
     })();
   };
 
@@ -527,6 +572,10 @@ export default function App() {
         body: payload,
       });
       applyLocalUpdate();
+      const nextMedsOffline = state.medications.map((m) =>
+        m.id === medId ? { ...med, id: m.id, takenDates: m.takenDates } : m,
+      );
+      await syncRemindersToAndroid(toAndroidReminderPayload(nextMedsOffline));
     })();
   };
 
@@ -556,8 +605,10 @@ export default function App() {
           : prev.activities,
       };
     });
-    const doc = buildCloudSettingsPayload(state.settings, state.water.intervalHours, nextMeds);
-    void postCloudSettings(doc).then((ok) => {
+    void (async () => {
+      await syncRemindersToAndroid(toAndroidReminderPayload(nextMeds));
+      const doc = buildCloudSettingsPayload(state.settings, state.water.intervalHours, nextMeds);
+      const ok = await postCloudSettings(doc);
       if (ok) setCloudStatus('cloud');
       else
         queueOffline({
@@ -565,7 +616,7 @@ export default function App() {
           method: 'POST',
           body: doc as unknown as Record<string, unknown>,
         });
-    });
+    })();
   };
 
   const handleDeleteMedication = (medId: string) => {
@@ -594,6 +645,8 @@ export default function App() {
     const numericId = parseD1NumericId(medId);
     if (numericId === null) {
       applyLocalDelete();
+      const nextMeds = state.medications.filter((m) => m.id !== medId);
+      void syncRemindersToAndroid(toAndroidReminderPayload(nextMeds));
       return;
     }
 
@@ -610,6 +663,8 @@ export default function App() {
         queryId: numericId,
       });
       applyLocalDelete();
+      const nextMeds = state.medications.filter((m) => m.id !== medId);
+      await syncRemindersToAndroid(toAndroidReminderPayload(nextMeds));
     })();
   };
 
