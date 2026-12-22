@@ -1,10 +1,12 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
-import { Bell, Camera, CheckCircle2, Download, Droplets, FileCode2, RotateCcw, Type, Volume2 } from 'lucide-react';
-import { AppSettings, EmergencyContact, FontScaleLevel } from '../types/health';
+import { Bell, Camera, CheckCircle2, Download, Droplets, Palette, RotateCcw, Type, Volume2 } from 'lucide-react';
+import { AppSettings, AppThemeId, EmergencyContact, FontScaleLevel } from '../types/health';
 import { FONT_SCALE_OPTIONS } from '../utils/healthLogic';
 import { playGentleReminderChime } from '../utils/sound';
 import { APP_LOGO_URL, DEFAULT_IBU_AVATAR_URL, processProfilePhotoFile } from '../utils/imageHelper';
 import { CloudSyncStatus } from '../utils/cloudSync';
+import { APP_THEMES, normalizeThemeId } from '../utils/theme';
+import { PWAInstallCard } from './PWAInstallBanner';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -17,7 +19,7 @@ interface SettingsViewProps {
   onSaveContact: (contact: EmergencyContact) => Promise<boolean>;
   onChangeMotherPhoto: (dataUrl: string) => Promise<boolean>;
   onResetMotherPhoto: () => Promise<boolean>;
-  onOpenFlutterModal: () => void;
+  onChangeTheme: (theme: AppThemeId) => void;
 }
 
 export function SettingsView({
@@ -31,7 +33,7 @@ export function SettingsView({
   onSaveContact,
   onChangeMotherPhoto,
   onResetMotherPhoto,
-  onOpenFlutterModal,
+  onChangeTheme,
 }: SettingsViewProps) {
   const [motherName, setMotherName] = useState(settings.contact.motherName);
   const [childName, setChildName] = useState(settings.contact.childName);
@@ -118,9 +120,12 @@ export function SettingsView({
       <div>
         <h1 className="text-2xl font-extrabold text-slate-900">Pengaturan</h1>
         <p className="mt-1 text-base text-slate-600">
-          Sesuaikan foto profil Ibu, logo aplikasi, ukuran huruf, pengingat harian, kontak darurat SOS, dan unduh kode Flutter APK.
+          Sesuaikan foto profil Ibu, logo aplikasi, tema warna, ukuran huruf, pengingat harian, dan kontak darurat SOS.
         </p>
       </div>
+
+      {/* Install as Web APK (PWA) */}
+      <PWAInstallCard />
 
       {/* Logo & Mother Photo Management */}
       <section aria-labelledby="profil-logo-heading" className="soft-card p-6">
@@ -204,10 +209,10 @@ export function SettingsView({
               <div className="min-w-0">
                 <p className="text-base font-extrabold text-slate-900">Logo Sahabat Sehat Ibu</p>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  Siap dipakai sebagai ikon APK Android
+                  Ikon resmi aplikasi & Web APK
                 </p>
                 <p className="mt-1 text-xs text-slate-500 break-words">
-                  Simpan logo ini lalu pasang dengan <code className="font-mono break-all">flutter_launcher_icons</code>.
+                  Dipakai otomatis saat aplikasi dipasang ke layar utama HP.
                 </p>
               </div>
             </div>
@@ -384,28 +389,59 @@ export function SettingsView({
             </div>
           </section>
 
-          <section aria-labelledby="flutter-export-heading" className="soft-card p-6 bg-teal-50/60">
+          <section aria-labelledby="tema-warna-heading" className="soft-card p-6">
             <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-white">
-                <FileCode2 className="h-6 w-6" aria-hidden="true" />
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-800">
+                <Palette className="h-6 w-6" aria-hidden="true" />
               </div>
-              <div>
-                <h2 id="flutter-export-heading" className="text-lg font-extrabold text-slate-900">
-                  Kode Flutter & Panduan Build APK
+              <div className="min-w-0">
+                <h2 id="tema-warna-heading" className="text-lg font-extrabold text-slate-900">
+                  Tema Warna Tampilan
                 </h2>
-                <p className="mt-1 text-sm leading-relaxed text-slate-700">
-                  Salin atau unduh struktur folder lengkap, <code className="font-mono text-xs">pubspec.yaml</code>, <code className="font-mono text-xs">main.dart</code>, seluruh halaman, serta panduan langkah demi langkah membuat file <strong>.apk</strong> Android.
+                <p className="mt-0.5 text-sm text-slate-600">
+                  Pilih nuansa warna yang paling nyaman untuk mata Ibu.
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onOpenFlutterModal}
-              className="mt-5 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-teal-700 px-5 py-3 text-base font-extrabold text-white hover:bg-teal-800 transition-colors"
-            >
-              <FileCode2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>Buka Kode Lengkap & Panduan APK</span>
-            </button>
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {APP_THEMES.map((theme) => {
+                const active = normalizeThemeId(settings.theme) === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => onChangeTheme(theme.id)}
+                    aria-pressed={active}
+                    className={`flex flex-col items-start rounded-2xl border-2 p-2.5 text-left transition-all ${
+                      active
+                        ? 'border-teal-700 bg-teal-50/70 shadow-sm'
+                        : 'border-slate-200 bg-[#F7F9FC] hover:border-slate-300'
+                    }`}
+                  >
+                    <div
+                      className="mb-2 flex h-7 w-full items-center gap-1.5 rounded-lg border border-black/10 px-2"
+                      style={{ backgroundColor: theme.canvasHex }}
+                    >
+                      <span
+                        className="h-3.5 w-3.5 rounded-full shrink-0"
+                        style={{ backgroundColor: theme.primaryHex }}
+                      />
+                      <span
+                        className="h-3 flex-1 rounded"
+                        style={{ backgroundColor: theme.accentHex }}
+                      />
+                    </div>
+                    <span className="flex w-full items-center justify-between gap-1 text-xs font-extrabold leading-tight text-slate-900">
+                      <span className="break-words">{theme.label}</span>
+                      {active && (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </section>
         </div>
       </div>

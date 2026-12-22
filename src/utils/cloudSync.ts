@@ -2,6 +2,7 @@ import {
   ActivityLogEntry,
   ActivitySeverity,
   AppSettings,
+  AppThemeId,
   EmergencyContact,
   FontScaleLevel,
   GlucoseCategory,
@@ -15,6 +16,7 @@ import {
   SymptomType,
   WaterState,
 } from '../types/health';
+import { normalizeThemeId } from './theme';
 import {
   ALL_DAYS,
   CATEGORY_LABELS,
@@ -42,6 +44,7 @@ export interface MedicationPref {
 
 export interface CloudSettingsDocument {
   fontScale: FontScaleLevel;
+  theme?: AppThemeId;
   alarmSoundEnabled: boolean;
   waterReminderEnabled: boolean;
   waterIntervalHours: 2 | 3;
@@ -220,6 +223,7 @@ export function buildCloudSettingsPayload(
 
   return {
     fontScale: settings.fontScale,
+    theme: normalizeThemeId(settings.theme),
     alarmSoundEnabled: settings.alarmSoundEnabled,
     waterReminderEnabled: settings.waterReminderEnabled,
     waterIntervalHours: waterIntervalHours === 3 ? 3 : 2,
@@ -242,6 +246,7 @@ export function applyCloudSettingsToState(
 ): PersistedHealthState {
   const nextSettings: AppSettings = {
     fontScale: doc.fontScale || prev.settings.fontScale,
+    theme: doc.theme ? normalizeThemeId(doc.theme) : normalizeThemeId(prev.settings.theme),
     alarmSoundEnabled:
       typeof doc.alarmSoundEnabled === 'boolean'
         ? doc.alarmSoundEnabled

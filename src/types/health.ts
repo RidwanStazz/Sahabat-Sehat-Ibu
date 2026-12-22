@@ -16,6 +16,8 @@ export type SymptomType = 'sehat' | 'pusing' | 'lemas' | 'gemetar';
 
 export type FontScaleLevel = 'normal' | 'besar' | 'sangat_besar' | 'ekstra_besar';
 
+export type AppThemeId = 'zamrud' | 'biru_langit' | 'lavender' | 'terakota' | 'zaitun' | 'malam';
+
 export interface GlucoseRecord {
   id: string;
   value: number; // mg/dL
@@ -64,6 +66,7 @@ export interface EmergencyContact {
 
 export interface AppSettings {
   fontScale: FontScaleLevel;
+  theme?: AppThemeId;
   alarmSoundEnabled: boolean;
   waterReminderEnabled: boolean;
   motherPhotoDataUrl?: string;

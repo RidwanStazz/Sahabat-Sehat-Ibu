@@ -9,6 +9,7 @@ import {
 import {
   ActivitySeverity,
   AppTab,
+  AppThemeId,
   EmergencyContact,
   FontScaleLevel,
   GlucoseCategory,
@@ -35,9 +36,11 @@ import { GlucoseView } from './components/GlucoseView';
 import { SettingsView } from './components/SettingsView';
 import { SosModal } from './components/SosModal';
 import { FontScaleModal } from './components/FontScaleModal';
-import { FlutterCodeModal } from './components/FlutterCodeModal';
+import { ThemeModal } from './components/ThemeModal';
 import { ActivityLogModal } from './components/ActivityLogModal';
+import { OfflineIndicator, PWAInstallPromptStrip } from './components/PWAInstallBanner';
 import { APP_LOGO_URL } from './utils/imageHelper';
+import { applyThemeToDocument } from './utils/theme';
 import {
   applyCloudSettingsToState,
   buildActivityPayload,
@@ -91,7 +94,7 @@ export default function App() {
   const [glucoseSubTab, setGlucoseSubTab] = useState<'cek' | 'riwayat'>('cek');
   const [sosOpen, setSosOpen] = useState(false);
   const [fontModalOpen, setFontModalOpen] = useState(false);
-  const [flutterModalOpen, setFlutterModalOpen] = useState(false);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [activityModalOpen, setActivityModalOpen] = useState(false);
 
   const navigateToTab = (tab: AppTab, nextGlucoseSubTab?: 'cek' | 'riwayat') => {
@@ -105,6 +108,11 @@ export default function App() {
     const scale = getFontScaleValue(state.settings.fontScale);
     document.documentElement.style.setProperty('--font-scale', String(scale));
   }, [state.settings.fontScale]);
+
+  // Apply selected color theme globally and keep PWA status bar color in sync
+  useEffect(() => {
+    applyThemeToDocument(state.settings.theme);
+  }, [state.settings.theme]);
 
   // Persist localStorage cache ONLY after initial sync resolves so empty mount state never wipes offline cache
   useEffect(() => {
@@ -240,7 +248,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setSosOpen(false);
         setFontModalOpen(false);
-        setFlutterModalOpen(false);
+        setThemeModalOpen(false);
         setActivityModalOpen(false);
       }
     };
@@ -818,6 +826,15 @@ export default function App() {
     void syncSettingsToCloud(nextSettings, state.water.intervalHours);
   };
 
+  const handleChangeTheme = (theme: AppThemeId) => {
+    const nextSettings = { ...state.settings, theme };
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, theme },
+    }));
+    void syncSettingsToCloud(nextSettings, state.water.intervalHours);
+  };
+
   const handleSaveContact = async (contact: EmergencyContact): Promise<boolean> => {
     const nextSettings = { ...state.settings, contact };
     setState((prev) => ({
@@ -940,6 +957,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-4 pt-5 pb-8 lg:px-6 lg:pt-8 lg:pb-12">
+        <PWAInstallPromptStrip />
         {activeTab === 'beranda' && (
           <HomeView
             motherName={state.settings.contact.motherName}
@@ -960,7 +978,8 @@ export default function App() {
             onOpenMedications={() => navigateToTab('obat')}
             onOpenFontModal={() => setFontModalOpen(true)}
             onOpenSos={handleOpenSos}
-            onOpenFlutterModal={() => setFlutterModalOpen(true)}
+            currentTheme={state.settings.theme}
+            onOpenThemeModal={() => setThemeModalOpen(true)}
           />
         )}
 
@@ -1002,7 +1021,7 @@ export default function App() {
             onSaveContact={handleSaveContact}
             onChangeMotherPhoto={handleChangeMotherPhoto}
             onResetMotherPhoto={handleResetMotherPhoto}
-            onOpenFlutterModal={() => setFlutterModalOpen(true)}
+            onChangeTheme={handleChangeTheme}
           />
         )}
       </main>
@@ -1022,10 +1041,10 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={() => setFlutterModalOpen(true)}
+            onClick={() => setThemeModalOpen(true)}
             className="font-bold text-teal-800 hover:underline whitespace-nowrap"
           >
-            Lihat Kode Flutter & Panduan APK
+            Ganti Tema Tampilan
           </button>
         </div>
       </footer>
@@ -1074,9 +1093,11 @@ export default function App() {
         onChangeLevel={handleChangeFontScale}
       />
 
-      <FlutterCodeModal
-        open={flutterModalOpen}
-        onClose={() => setFlutterModalOpen(false)}
+      <ThemeModal
+        open={themeModalOpen}
+        currentTheme={state.settings.theme}
+        onSelectTheme={handleChangeTheme}
+        onClose={() => setThemeModalOpen(false)}
       />
 
       <ActivityLogModal
@@ -1084,6 +1105,8 @@ export default function App() {
         onClose={() => setActivityModalOpen(false)}
         onSave={handleLogManualActivity}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

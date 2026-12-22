@@ -8,19 +8,21 @@ import {
   ClipboardList,
   Droplets,
   Info,
+  Palette,
   Pill,
   Plus,
   Type,
   Volume2,
-  FileCode2,
 } from 'lucide-react';
 import {
+  AppThemeId,
   GlucoseRecord,
   Medication,
   SymptomLog,
   SymptomType,
   WaterState,
 } from '../types/health';
+import { getThemeMeta } from '../utils/theme';
 import {
   CATEGORY_LABELS,
   evaluateGlucose,
@@ -57,7 +59,8 @@ interface HomeViewProps {
   onOpenMedications: () => void;
   onOpenFontModal: () => void;
   onOpenSos: () => void;
-  onOpenFlutterModal: () => void;
+  currentTheme?: AppThemeId;
+  onOpenThemeModal: () => void;
 }
 
 export function HomeView({
@@ -79,7 +82,8 @@ export function HomeView({
   onOpenMedications,
   onOpenFontModal,
   onOpenSos,
-  onOpenFlutterModal,
+  currentTheme,
+  onOpenThemeModal,
 }: HomeViewProps) {
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
@@ -222,11 +226,16 @@ export function HomeView({
               </button>
               <button
                 type="button"
-                onClick={onOpenFlutterModal}
+                onClick={onOpenThemeModal}
                 className="flex min-h-[52px] flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors"
               >
-                <FileCode2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
-                <span>Kode Flutter</span>
+                <Palette className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                <span>Tema</span>
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15"
+                  style={{ backgroundColor: getThemeMeta(currentTheme).primaryHex }}
+                />
               </button>
             </div>
           </div>

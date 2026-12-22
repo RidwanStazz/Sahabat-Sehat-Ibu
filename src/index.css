@@ -4,17 +4,110 @@
   --font-scale: 1;
   --color-canvas: #F7F9FC;
   --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
   --color-primary: #0F766E;
   --color-primary-hover: #115E59;
   --color-amber: #B45309;
   --color-danger: #B91C1C;
+  --theme-focus: #0D9488;
+}
+
+/* Theme 1: Hijau Zamrud (Default) */
+:root[data-theme="zamrud"] {
+  --color-canvas: #F7F9FC;
+  --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
+  --color-teal-50: #F0FDFA;
+  --color-teal-100: #CCFBF1;
+  --color-teal-200: #99F6E4;
+  --color-teal-700: #0F766E;
+  --color-teal-800: #115E59;
+  --color-teal-900: #134E4A;
+  --color-teal-950: #042F2E;
+  --theme-focus: #0D9488;
+}
+
+/* Theme 2: Biru Laut */
+:root[data-theme="biru_langit"] {
+  --color-canvas: #F4F8FF;
+  --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
+  --color-teal-50: #EFF6FF;
+  --color-teal-100: #DBEAFE;
+  --color-teal-200: #BFDBFE;
+  --color-teal-700: #1D4ED8;
+  --color-teal-800: #1E40AF;
+  --color-teal-900: #1E3A8A;
+  --color-teal-950: #172554;
+  --theme-focus: #2563EB;
+}
+
+/* Theme 3: Ungu Lavender */
+:root[data-theme="lavender"] {
+  --color-canvas: #F8F5FF;
+  --color-surface: #FFFFFF;
+  --color-ink: #0F172A;
+  --color-teal-50: #F5F3FF;
+  --color-teal-100: #EDE9FE;
+  --color-teal-200: #DDD6FE;
+  --color-teal-700: #6D28D9;
+  --color-teal-800: #5B21B6;
+  --color-teal-900: #4C1D95;
+  --color-teal-950: #2E1065;
+  --theme-focus: #7C3AED;
+}
+
+/* Theme 4: Koral Hangat */
+:root[data-theme="terakota"] {
+  --color-canvas: #FFF6F7;
+  --color-surface: #FFFFFF;
+  --color-ink: #1F1215;
+  --color-teal-50: #FFF1F2;
+  --color-teal-100: #FFE4E6;
+  --color-teal-200: #FECDD3;
+  --color-teal-700: #BE123C;
+  --color-teal-800: #9F1239;
+  --color-teal-900: #881337;
+  --color-teal-950: #4C0519;
+  --theme-focus: #E11D48;
+}
+
+/* Theme 5: Hijau Sage */
+:root[data-theme="zaitun"] {
+  --color-canvas: #F6FAF0;
+  --color-surface: #FFFFFF;
+  --color-ink: #142010;
+  --color-teal-50: #F7FEE7;
+  --color-teal-100: #ECFCCB;
+  --color-teal-200: #D9F99D;
+  --color-teal-700: #3F6212;
+  --color-teal-800: #365314;
+  --color-teal-900: #1A2E05;
+  --color-teal-950: #102003;
+  --theme-focus: #4D7C0F;
+}
+
+/* Theme 6: Mode Malam (Gelap Lembut Ramah Mata) */
+:root[data-theme="malam"] {
+  color-scheme: dark;
+  --color-canvas: #0F172A;
+  --color-surface: #1E293B;
+  --color-ink: #F1F5F9;
+  --color-teal-50: #134E4A;
+  --color-teal-100: #115E59;
+  --color-teal-200: #0F766E;
+  --color-teal-700: #0D9488;
+  --color-teal-800: #2DD4BF;
+  --color-teal-900: #99F6E4;
+  --color-teal-950: #CCFBF1;
+  --theme-focus: #2DD4BF;
 }
 
 @layer base {
   html {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     background-color: var(--color-canvas);
-    color: #0F172A;
+    color: var(--color-ink);
     font-size: calc(16px * var(--font-scale));
     scroll-behavior: smooth;
   }
@@ -22,7 +115,7 @@
   body {
     margin: 0;
     background-color: var(--color-canvas);
-    color: #0F172A;
+    color: var(--color-ink);
     overflow-x: hidden;
   }
 
@@ -35,7 +128,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 3px solid #0D9488;
+    outline: 3px solid var(--theme-focus);
     outline-offset: 2px;
   }
 }
@@ -45,9 +138,127 @@
 }
 
 .soft-card {
-  background-color: #FFFFFF;
+  background-color: var(--color-surface);
   border-radius: 20px;
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+/* Canvas background sync for containers using #F7F9FC */
+[data-theme] .bg-\[\#F7F9FC\] {
+  background-color: var(--color-canvas);
+}
+
+/* Dark mode surface & contrast refinements */
+[data-theme="malam"] .soft-card {
+  background-color: #1E293B;
+  box-shadow: 0 2px 14px rgba(2, 6, 23, 0.45), inset 0 0 0 1px rgba(148, 163, 184, 0.14);
+}
+
+[data-theme="malam"] header,
+[data-theme="malam"] footer,
+[data-theme="malam"] nav[aria-label="Navigasi bawah"] {
+  background-color: rgba(15, 23, 42, 0.96);
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+[data-theme="malam"] .bg-white,
+[data-theme="malam"] .bg-white\/95,
+[data-theme="malam"] .bg-white\/80 {
+  background-color: #1E293B;
+}
+
+[data-theme="malam"] .bg-slate-100 {
+  background-color: #334155;
+}
+
+[data-theme="malam"] .bg-slate-200 {
+  background-color: #475569;
+}
+
+[data-theme="malam"] .border-slate-100,
+[data-theme="malam"] .border-slate-200,
+[data-theme="malam"] .border-slate-200\/70,
+[data-theme="malam"] .border-slate-200\/80,
+[data-theme="malam"] .border-slate-300 {
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+[data-theme="malam"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+[data-theme="malam"] .text-slate-900,
+[data-theme="malam"] .text-slate-800 {
+  color: #F1F5F9;
+}
+
+[data-theme="malam"] .text-slate-700,
+[data-theme="malam"] .text-slate-600 {
+  color: #CBD5E1;
+}
+
+[data-theme="malam"] .text-slate-500 {
+  color: #94A3B8;
+}
+
+[data-theme="malam"] .text-teal-800 {
+  color: #5EEAD4;
+}
+
+[data-theme="malam"] .text-teal-900,
+[data-theme="malam"] .text-teal-950 {
+  color: #CCFBF1;
+}
+
+[data-theme="malam"] .bg-emerald-50 {
+  background-color: rgba(6, 78, 59, 0.55);
+}
+
+[data-theme="malam"] .text-emerald-800,
+[data-theme="malam"] .text-emerald-900 {
+  color: #A7F3D0;
+}
+
+[data-theme="malam"] .bg-amber-50 {
+  background-color: rgba(120, 53, 15, 0.45);
+}
+
+[data-theme="malam"] .text-amber-700,
+[data-theme="malam"] .text-amber-800,
+[data-theme="malam"] .text-amber-900 {
+  color: #FDE68A;
+}
+
+[data-theme="malam"] .bg-red-50 {
+  background-color: rgba(127, 29, 29, 0.45);
+}
+
+[data-theme="malam"] .text-red-800,
+[data-theme="malam"] .text-red-900 {
+  color: #FECACA;
+}
+
+[data-theme="malam"] .bg-teal-50\/50,
+[data-theme="malam"] .bg-teal-50\/60,
+[data-theme="malam"] .bg-teal-50\/90 {
+  background-color: rgba(19, 78, 74, 0.55);
+}
+
+[data-theme="malam"] input,
+[data-theme="malam"] select,
+[data-theme="malam"] textarea {
+  background-color: #0F172A;
+  color: #F1F5F9;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+[data-theme="malam"] input::placeholder,
+[data-theme="malam"] textarea::placeholder {
+  color: #64748B;
+}
+
+[data-theme="malam"] .text-teal-100 {
+  color: #CCFBF1;
 }
 
 @media (prefers-reduced-motion: reduce) {
